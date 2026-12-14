@@ -182,6 +182,7 @@ internal object RecentWave {
 
     fun has(cue: Music) = when (cue) {
         is Music.Recording -> recent?.first == cue.url
+        is Music.CommunityTrack -> recent?.first == cue.url
         is Music.Ensemble -> recent?.first == "keys-${cue.id}"
         else -> false
     }
@@ -198,12 +199,37 @@ internal object RecentWave {
 
 internal data class ReadyAudio(val data: MediaDataSource, val originMs: Int, val confident: Boolean = true)
 
-internal suspend fun Music.openAudio(owner: String, savedStart: Int?, notes: () -> IntArray, progress: (Int) -> Unit): ReadyAudio =
+internal suspend fun Music.openAudio(
+    owner: String, savedStart: Int?, notes: () -> IntArray, remeasure: Boolean = false, progress: (Int) -> Unit,
+): ReadyAudio =
     withContext(Dispatchers.Default) {
         AudioFiles.url(this@openAudio)?.let { url ->
             withContext(Dispatchers.IO) { AudioFiles.bgm.touch(url, owner) }
         }
         when (val cue = this@openAudio) {
+            is Music.Video -> error("Video uses its own visible player")
+            is Music.CommunityTrack -> {
+                val reference by lazy(notes)
+                val preset = if (remeasure) null else CommunityTiming.start(cue.number, owner)
+                val bytes = AudioFiles.community(cue, owner, progress) { received ->
+                    // A different edit can share both title and artist. Check before committing a fresh file.
+                    // MPEG headers can give unreliable VBR durations, so leave those to the PCM check below.
+                    val length = AudioImport.duration(received)
+                    if (received.decodeToString(0, 4) == "OggS" && length != null && length > 0 && preset == null) {
+                        require(fitsChart(length, reference)) { "音轨与谱面长度不符" }
+                    }
+                }
+                progress(100)
+                // Previously calibrated MP3/Ogg can play immediately from compressed, seekable bytes.
+                if (savedStart != null || preset != null) {
+                    ReadyAudio(AudioBuffer(bytes), savedStart ?: checkNotNull(preset))
+                } else {
+                    val wave = RecentWave.get(cue.url) { decodeCached(cue.url) { asWave(bytes) } }
+                    require(fitsChart(wave.frames * 1000L / wave.rate, reference)) { "音轨与谱面长度不符" }
+                    val estimate = Alignment.estimate(wave, reference)
+                    ReadyAudio(WaveSource(wave), estimate.startMs, estimate.confident)
+                }
+            }
             is Music.Instrument -> ReadyAudio(AudioBuffer(AudioFiles.instrument(cue.id, cue.style)), cue.startMs)
             is Music.Excerpt -> ReadyAudio(AudioBuffer(AudioFiles.excerpt(cue, owner)), cue.startMs)
             is Music.Ensemble -> {
@@ -225,15 +251,19 @@ internal suspend fun Music.openAudio(owner: String, savedStart: Int?, notes: () 
             }
             is Music.Link -> {
                 RecentWave.clear()
-                val bytes = AudioFiles.read(cue.url, owner, progress = progress)
-                val wave = decodeCached(cue.url) { asWave(bytes) }
+                val bytes = AudioImport.open(cue, owner, progress)
+                progress(100)
                 if (cue.backing) {
+                    val wave = decodeCached(cue.url) { asWave(bytes) }
                     val id = requireNotNull(cue.band)
                     val keys = if (cue.instrument == null) ensemble(id)
                         else asWave(AudioFiles.instrument(id, cue.instrument))
                     ReadyAudio(WaveSource(overlay(keys, wave, cue.adjustmentMs)), cue.startMs)
+                } else if (savedStart != null) {
+                    ReadyAudio(AudioBuffer(bytes), savedStart + cue.adjustmentMs)
                 } else {
-                    val estimate = savedStart?.let { Alignment.Estimate(it, true) } ?: Alignment.estimate(wave, notes())
+                    val wave = decodeCached(cue.url) { asWave(bytes) }
+                    val estimate = Alignment.estimate(wave, notes(), allowIntro = true)
                     ReadyAudio(WaveSource(wave), estimate.startMs + cue.adjustmentMs, estimate.confident)
                 }
             }

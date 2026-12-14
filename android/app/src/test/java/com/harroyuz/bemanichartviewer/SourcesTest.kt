@@ -24,7 +24,7 @@ class SourcesTest {
 
 
     @Test fun bandCreditsUseTheCorrectInstrumentBlocks() {
-        val song = Catalogs.band("""{"count":1,"songs":{"0305":{"title_name":"DAY DREAM","first_ver":[4,3],
+        val song = Catalogs.band("""{"count":1,"songs":{"999999":{"title_name":"DAY DREAM","first_ver":[4,3],
             "charts":{"d":["mst"],"g":["mst"],"b":["mst"]},"audio":["d","g"],
             "xg_diff_list":[0,635,805,905,996,0,705,790,935,999,0,625,785,855,965]}}}""").single()
         assertEquals(listOf("9.99", "9.96", "9.65"), song.sheets.map { it.caption })

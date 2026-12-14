@@ -56,7 +56,7 @@ object MusicAudit {
             var excerpts = 0
             var mixes = 0
             var minimum = 1.0
-            for (key in MusicIndex.keys(game)) {
+            for (key in MusicIndex.timedKeys(game)) {
                 val notes = read(game, key)
                 for (source in MusicIndex.options(game, key)) {
                     when (source) {
@@ -86,12 +86,13 @@ object MusicAudit {
                                 check(part.average() > .30) { "Check drift for $game/$key in section $i" }
                             }
                         }
+                        is Music.CommunityTrack, is Music.Video -> Unit
                         else -> error("Unexpected static source for $game/$key")
                     }
                 }
             }
             val percent = if (ensembles > 0) "${(100 * minimum).toInt()}%" else "n/a"
-            println("$game songs=${MusicIndex.keys(game).size} mixes=$mixes parts=$ensembles clips=$excerpts minAgreement=$percent")
+            println("$game songs=${MusicIndex.timedKeys(game).size} mixes=$mixes parts=$ensembles clips=$excerpts minAgreement=$percent")
         }
         println("Verified ${times.size} distinct chart sources")
     }

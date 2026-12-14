@@ -4,12 +4,20 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.media.MediaExtractor
 import android.media.MediaMuxer
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.harroyuz.bemanichartviewer.data.*
 import com.harroyuz.bemanichartviewer.player.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.job
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -24,12 +32,21 @@ import kotlin.math.sin
 class AudioDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
-    private fun instrument(): ByteArray {
-        val path = File.createTempFile("keys", ".ogg", context.cacheDir)
-        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
-        val muxer = MediaMuxer(path.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG)
+    private fun instrument(movie: Boolean = false): ByteArray {
+        val path = File.createTempFile("keys", if (movie) ".mp4" else ".ogg", context.cacheDir)
+        val mime = if (movie) MediaFormat.MIMETYPE_AUDIO_AAC else MediaFormat.MIMETYPE_AUDIO_OPUS
+        val codec = MediaCodec.createEncoderByType(mime)
+        val muxer = MediaMuxer(path.absolutePath, if (movie) MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            else MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG)
         try {
-            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, 48000, 2)
+            // One synthetic solid-blue frame (H.264 baseline, SPS/PPS/IDR), deliberately track zero.
+            fun frame(value: String) = ByteBuffer.wrap(android.util.Base64.decode(value, android.util.Base64.DEFAULT))
+            val video = if (movie) muxer.addTrack(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 32, 32).apply {
+                setByteBuffer("csd-0", frame("AAAAAWdCwAraJbARAAADAAEAAAMAAg8SJqA="))
+                setByteBuffer("csd-1", frame("AAAAAWjOD8g="))
+            }) else -1
+            val format = MediaFormat.createAudioFormat(mime, 48000, 2)
+            if (movie) format.setInteger(MediaFormat.KEY_AAC_PROFILE, android.media.MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             format.setInteger(MediaFormat.KEY_BIT_RATE, 96000)
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
@@ -62,6 +79,12 @@ class AudioDeviceTest {
                 if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     track = muxer.addTrack(codec.outputFormat)
                     muxer.start()
+                    if (movie) {
+                        val blue = frame("AAAAAWWIhAV///8EUUAATN/HAAGHKOAAInMnXXg=")
+                        val sample = MediaCodec.BufferInfo()
+                        sample.set(0, blue.remaining(), 0, MediaCodec.BUFFER_FLAG_KEY_FRAME)
+                        muxer.writeSampleData(video, blue, sample)
+                    }
                 } else if (out >= 0) {
                     if (info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                         muxer.writeSampleData(track, checkNotNull(codec.getOutputBuffer(out)), info)
@@ -77,6 +100,78 @@ class AudioDeviceTest {
             muxer.release()
             path.delete()
         }
+    }
+
+    @Test fun recordingIsReducedToOneSeekableAudioTrackBeforeCaching() = runBlocking {
+        val movie = instrument(movie = true)
+        assertFalse(AudioImport.onlyAudio(movie))
+        val source = MediaExtractor()
+        val staging = File(context.cacheDir, "movie-remux").apply { mkdirs() }
+        val audio = try {
+            source.setDataSource(AudioBuffer(movie))
+            assertEquals(2, source.trackCount)
+            assertTrue(source.getTrackFormat(0).getString(MediaFormat.KEY_MIME)!!.startsWith("video/"))
+            AudioImport.extract(source, {}, staging)
+        } finally {
+            source.release()
+            assertTrue(staging.list().orEmpty().isEmpty())
+            staging.delete()
+        }
+        assertTrue(AudioImport.onlyAudio(audio))
+        assertTrue(audio.size < movie.size)
+        val output = MediaExtractor()
+        try {
+            output.setDataSource(AudioBuffer(audio))
+            assertEquals(1, output.trackCount)
+            val track = output.getTrackFormat(0)
+            assertEquals(MediaFormat.MIMETYPE_AUDIO_AAC, track.getString(MediaFormat.KEY_MIME))
+            assertTrue(track.getLong(MediaFormat.KEY_DURATION) in 1_850_000L..2_150_000L)
+            output.selectTrack(0)
+            output.seekTo(1_000_000, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            assertTrue(output.sampleTime in 900_000L..1_100_000L)
+        } finally { output.release() }
+    }
+
+    private fun rangeServer(bytes: ByteArray, requests: MutableList<Long>) =
+        OkHttpClient.Builder().addInterceptor { chain ->
+            val start = checkNotNull(chain.request().header("Range")).substringAfter('=').substringBefore('-').toLong()
+            requests.add(start)
+            val part = bytes.copyOfRange(start.toInt(), bytes.size)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(206).message("Partial")
+                .header("Content-Range", "bytes $start-${bytes.size - 1}/${bytes.size}")
+                .body(part.toResponseBody("video/mp4".toMediaType())).build()
+        }.build()
+
+    @Test fun directMp4ReturnsJustAudioAndNoMovieOrTemporaryFile() = runBlocking {
+        val requests = mutableListOf<Long>()
+        val movie = instrument(movie = true)
+        val client = rangeServer(movie, requests)
+        val dir = File(context.cacheDir, "network-remux").apply { mkdirs() }
+        try {
+            val result = AudioImport.remote("https://example.invalid/demo.mp4", {}, client, dir)
+            assertTrue(requests.isNotEmpty())
+            assertTrue(AudioImport.onlyAudio(result))
+            assertTrue(result.size < movie.size)
+            assertTrue(dir.list().orEmpty().isEmpty())
+        } finally { dir.delete() }
+    }
+
+    @Test fun remoteExtractorReadsBoundedWindowsAndCanSeekBackwards() = runBlocking {
+        val requests = mutableListOf<Long>()
+        val input = ByteArray(800_000).also { java.util.Random(7L).nextBytes(it) }
+        val client = rangeServer(input, requests)
+        val request = Request.Builder().url("https://example.invalid/demo.mp4").header("Range", "bytes=0-").build()
+        val first = client.newCall(request).execute()
+        SeekableResponse(first, coroutineContext.job, input.size.toLong(), client).use { reader ->
+            for (position in listOf(0, 100, 640000, 640050, 12, 799996)) {
+                val buffer = ByteArray(64)
+                val n = reader.readAt(position.toLong(), buffer, 8, 40)
+                assertEquals(minOf(40, input.size - position), n)
+                assertArrayEquals(input.copyOfRange(position, position + n), buffer.copyOfRange(8, 8 + n))
+            }
+            assertEquals(-1, reader.readAt(input.size.toLong(), ByteArray(1), 0, 1))
+        }
+        assertEquals(listOf(0L, 640000L, 12L, 799996L), requests)
     }
 
     private fun backing(): ByteArray {

@@ -4,11 +4,12 @@ package com.harroyuz.bemanichartviewer.data
 internal data class MusicAvailability(
     val local: Map<String, String> = emptyMap(),
     val custom: Map<String, Boolean> = emptyMap(),
+    val videos: Set<String> = emptySet(),
 ) {
     fun badge(id: String, primary: String?): String? {
         val cached = local[id]
         if (cached != null) return "$cached · 已存"
-        return primary ?: if (id in custom) "自选" else null
+        return primary ?: if (id in custom) "自选" else if (id in videos) "录制" else null
     }
 
     companion object {
@@ -21,8 +22,12 @@ internal data class MusicAvailability(
             fun ensemble(id: String) = Game.GTDR.modes.all { it.code in parts[id].orEmpty() }
             fun cached(cue: Music): Boolean = when (cue) {
                 is Music.Ensemble -> ensemble(cue.id)
-                else -> AudioFiles.url(cue)?.let { audioId(it) in files } == true
+                is Music.CommunityTrack -> files.isNotEmpty() && cue.cacheId in files
+                else -> files.isNotEmpty() && AudioFiles.url(cue)?.let { audioId(it) in files } == true
             }
+            val videos = Community.entries(game).filterValues { it.videos.isNotEmpty() }.keys.toMutableSet()
+            val videoPrefix = "video-$game-"
+            links.keys.filter { it.startsWith(videoPrefix) }.forEach { videos.add(it.removePrefix(videoPrefix)) }
             val prefix = "url-$game-"
             for ((key, value) in links) {
                 if (!key.startsWith(prefix) || value !is String) continue
@@ -34,11 +39,11 @@ internal data class MusicAvailability(
             if (game == Game.GTDR) for ((id, codes) in parts) {
                 if (style?.code in codes) local[id] = if (ensemble(id)) "合奏" else "分轨"
             }
-            for (id in MusicIndex.keys(game)) {
+            if (files.isNotEmpty() || parts.isNotEmpty()) for (id in MusicIndex.keys(game)) {
                 val source = MusicIndex.options(game, id).firstOrNull(::cached) ?: continue
                 local[id] = source.badge
             }
-            return MusicAvailability(local, custom)
+            return MusicAvailability(local, custom, videos)
         }
     }
 }

@@ -171,7 +171,7 @@ internal fun ChartPlayer(
     val duration = data.durationBeats.coerceAtLeast(4f)
     val totalMeasures = data.measureCount().coerceAtLeast(1)
     val key = remember(data.chart) { MusicIndex.slug(data.chart) ?: data.chart.id }
-    val choices = remember(key) { MusicIndex.options(Game.IIDX, key) }
+    val choices = remember(data.chart) { MusicIndex.options(Game.IIDX, key, data.chart.mode + data.chart.difficulty) }
     val t = rememberTransport(data, data.secondsAtBeat(duration).toDouble(), choices, "IIDX-$key", title = data.chart.title) {
         data.notes.map { (data.noteStartSeconds(it) * 1000f).roundToInt() }.toIntArray()
     }

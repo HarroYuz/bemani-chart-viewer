@@ -1,6 +1,41 @@
-# 0.2.0 在线音源
+# 0.3.0 在线音源
 
-截至 2026-12-14，应用按谱面站点的稳定编号匹配下列音源。表内数字为不同游戏的曲目数。部分曲目同时提供混音和三轨合奏，两列有重叠。新版也支持逐曲添加自选音频链接。
+2026-12-14 核对。[索引](../android/app/src/main/resources/music)按游戏曲目编号匹配，每首最多保留三个社区音频候选。不同游戏中的同名曲分开统计。同一首歌可能同时有音频和录制。以下是匹配数，未逐首验证能否下载、嵌入或准确对齐。
+
+| 游戏 | 有社区音频候选的曲目 | 有 YouTube 录制的曲目 | 录制条数 |
+| --- | ---: | ---: | ---: |
+| IIDX | 1,503 | 30 | 33 |
+| DDR | 1,201 | 30 | 36 |
+| GTDR | 564 | 36 | 41 |
+| SDVX | 650 | 1,157 | 2,178 |
+| 合计 | 3,918 | 1,253 | 2,288 |
+
+## 来源和筛选
+
+- [Zenius -I- vanisher](https://zenius-i-vanisher.com/v5.2/simfiles.php) 提供单曲页。参考[社区曲名与编号索引](https://github.com/gjhbfdty/all-simfiles)和公开曲包目录，按曲名、曲师、版本和别名匹配。四个游戏共引用 5,587 个不同的单曲编号。索引只包含编号、谱面标签和视频 ID。
+- 单曲按需解析，例如 [DUAL STRIKER](https://zenius-i-vanisher.com/v5.2/viewsimfile.php?simfileid=53166)。直接读取公开 Ogg 等音频，MP3 可从站点提供的单曲包中流式读取指定条目。遇到视频优先的包会中止，找到音频即停止，不把压缩包或视频写入缓存。页面拒绝访问、无音频、格式不支持、解码失败或未校准的录音时长明显不符时可切换候选。
+- SDVX 录制参考 [SDVX 譜面保管所](https://sdvx.in/sdvx.php)。其他游戏参考公开视频标题和说明，例如 [GTDR DAY DREAM](https://www.youtube.com/watch?v=UdMrtqhtwno) 和 [MODEL DD11](https://www.youtube.com/watch?v=1SboMK5j38Q)。部分录制含多个难度、现场声、解说或片头。若链接已失效，可按曲名搜索后粘贴另一条分享链接。
+- YouTube 由可见的[官方嵌入播放器](https://developers.google.com/youtube/iframe_api_reference)播放，遵循[开发者政策](https://developers.google.com/youtube/terms/developer-policies)。应用只记录视频 ID、起点和偏移，不分离音轨，也不做离线缓存。可离线使用的录屏导入适用于用户有权使用的本地文件或 HTTPS 媒体直链。
+- 导入录屏时读取首个支持的音频轨，保留压缩样本。AAC 输出单音轨 MP4，Android 10 及以上可处理支持的 Opus 音轨。远程分段读取仍可能传入部分视频数据。应用不保存视频文件。普通、收藏 BGM 和 Key 音的清理规则见[缓存管理](../README.md#缓存管理)。
+
+## 校时样例
+
+下列起点以谱面时间零点为基准，单位为毫秒。负值表示到达零点时音乐已经开始。程序保存每个游戏、曲目、来源的微调，完整配置见 [CommunityTiming.kt](../android/app/src/main/java/com/harroyuz/bemanichartviewer/player/CommunityTiming.kt)。
+
+| 曲目 | 社区编号 | 起点 |
+| --- | ---: | --- |
+| Concertino in Blue | 53105 | GTDR、IIDX 和 SDVX −1700，DDR +12 |
+| DAY DREAM | 38868 | GTDR −332，IIDX +2668 |
+| VOLAQUAS | 54075 | DDR +16，SDVX 和 IIDX +12 |
+| quasar | 4770 | IIDX −3856 |
+| PULSE LASER | 23196 | SDVX −48 |
+| ENDYMION | 32580 | DDR 和 SDVX +12 |
+| AA | 58135 | IIDX +12 |
+| Dragon Blade | 11 | DDR +12。三个候选都是约 95 秒的短版，已排除在约 117 秒的 GTDR 谱面之外。 |
+
+## 原有混音、分轨与试听（0.2.0）
+
+下表仅统计 0.2.0 已有的音源，和上面的社区单曲有重叠。表内数字为不同游戏的曲目数。部分曲目同时提供混音和三轨合奏，两列有重叠。新版也支持逐曲添加自选音频链接。
 
 | 游戏 | 有整曲混音候选 | 跨游戏三轨合奏 | 官网试听 | 有内置音源的曲目 |
 | --- | ---: | ---: | ---: | --- |

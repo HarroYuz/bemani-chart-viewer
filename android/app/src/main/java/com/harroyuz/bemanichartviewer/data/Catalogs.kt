@@ -30,7 +30,7 @@ internal object Catalogs {
                 val suffix = difficultySuffix(ref.level, ref.constant).orEmpty()
                 Sheet(if (ref.slot < 5) Style.SP else Style.DP, ref.slot.toString(),
                     danceLabels[ref.difficulty.ordinal], ((ref.constant ?: ref.level.toDouble()) * 100).roundToInt(),
-                    ref.level.toString() + suffix, audio = music != null, mixed = music is Music.Recording,
+                    ref.level.toString() + suffix, audio = music != null, mixed = music.isMix,
                     info = ref.difficulty.shortName)
             }
             Track(song.id, song.title, artist?.artist.orEmpty(),
@@ -54,7 +54,7 @@ internal object Catalogs {
             if (available.length() == 0) return@mapNotNull null
             val audio = s.getJSONArray("audio")
             val levels = s.getJSONArray("xg_diff_list")
-            val mixed = MusicIndex.lookup(Game.GTDR, id) is Music.Recording
+            val mixed = MusicIndex.lookup(Game.GTDR, id).isMix
             val parts = (0 until audio.length()).map { audio.getString(it) }.toSet()
             val allParts = !s.optBoolean("b_long") && Game.GTDR.modes.all { it.code in parts }
             val sheets = Game.GTDR.modes.flatMap { style ->
@@ -108,7 +108,7 @@ internal object Catalogs {
                 peak.ifEmpty { null }, d.optString("effected_by").ifBlank { null }).joinToString("  ·  ")
             val music = MusicIndex.lookup(Game.SDVX, id)
             Sheet(Style.VOLTEX, code, label, level, d.getString("difnum").removeSuffix(".0"),
-                audio = music != null, mixed = music is Music.Recording, peak = peak, info = info)
+                audio = music != null, mixed = music.isMix, peak = peak, info = info)
         }.filterNotNull()
         val v = s.optInt("version")
         val bpm = listOf(s.optInt("bpm_min"), s.optInt("bpm_max")).distinct().filter { it > 0 }

@@ -57,12 +57,14 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
     val game = if (mode == Style.VOLTEX) Game.SDVX else Game.GTDR
     val cues = remember(score, sheet, id) {
         buildList {
-            addAll(MusicIndex.options(game, id))
+            val indexed = MusicIndex.options(game, id, if (game == Game.SDVX) sheet.label else mode.name)
+            addAll(indexed.filterNot { it is Music.Video })
             if (game == Game.GTDR && sheet.audio && score.musicStart != null) {
                 val start = (score.musicStart * 1000).roundToInt()
                 if (sheet.allParts) add(Music.Ensemble(id, start))
                 add(Music.Instrument(id, mode, start))
             }
+            addAll(indexed.filterIsInstance<Music.Video>())
         }
     }
     val transport = rememberTransport(score, score.duration, cues, "$game-$id", delayMs = options.delay, title = title) {

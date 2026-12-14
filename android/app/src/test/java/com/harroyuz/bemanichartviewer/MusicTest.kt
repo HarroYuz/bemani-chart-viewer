@@ -25,10 +25,10 @@ class MusicTest {
 
     @Test fun stableIdsKeepAlternatePartsAndDifferentChartOrigins() {
         assertNull(MusicIndex.lookup(Game.IIDX, "PUNISHER"))
-        assertEquals(Music.Ensemble("2146", 1333), MusicIndex.lookup(Game.IIDX, "punisher"))
-        assertEquals(Music.Ensemble("2146", 0), MusicIndex.lookup(Game.SDVX, "380"))
-        assertEquals(Music.Ensemble("2146", 0), MusicIndex.lookup(Game.DDR, "IIDiDdQ1d6bIqbld9IdO106POdiPO6PO"))
-        val choices = MusicIndex.options(Game.SDVX, "1321")
+        assertTrue(Music.Ensemble("2146", 1333) in MusicIndex.options(Game.IIDX, "punisher"))
+        assertTrue(Music.Ensemble("2146", 0) in MusicIndex.options(Game.SDVX, "380"))
+        assertTrue(Music.Ensemble("2146", 0) in MusicIndex.options(Game.DDR, "IIDiDdQ1d6bIqbld9IdO106POdiPO6PO"))
+        val choices = MusicIndex.options(Game.SDVX, "1321").filter { it is Music.Recording || it is Music.Ensemble }
         assertEquals(2, choices.size)
         assertEquals(672, (choices.first() as Music.Recording).measuredStartMs)
         assertEquals(-632, (choices.last() as Music.Ensemble).startMs)
@@ -55,11 +55,11 @@ class MusicTest {
     }
 
     @Test fun officialClipSeeksToTheAudibleSectionOnlyWhenOutsideIt() {
-        val cue = MusicIndex.lookup(Game.IIDX, "volaquas") as Music.Excerpt
+        val cue = MusicIndex.options(Game.IIDX, "volaquas").filterIsInstance<Music.Excerpt>().single()
         assertEquals(84.276, cue.entry(0.0, 0), .0001)
         assertEquals(85.4, cue.entry(85.4, 0), .0001)
         assertEquals(84.376, cue.entry(96.0, 100), .0001)
-        assertEquals(cue, MusicIndex.lookup(Game.SDVX, "1910"))
+        assertTrue(cue in MusicIndex.options(Game.SDVX, "1910"))
     }
 
     @Test fun clockRoundTripsThroughPrerollNegativeOffsetsAndPauses() {

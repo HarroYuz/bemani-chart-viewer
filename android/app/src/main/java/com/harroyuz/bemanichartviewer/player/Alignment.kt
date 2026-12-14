@@ -14,10 +14,10 @@ internal object Alignment {
 
     data class Estimate(val startMs: Int, val confident: Boolean)
 
-    suspend fun estimate(wave: Wave, notesMs: IntArray): Estimate {
+    suspend fun estimate(wave: Wave, notesMs: IntArray, allowIntro: Boolean = false): Estimate {
         if (notesMs.size < 16 || wave.frames < wave.rate * 10) return Estimate(0, false)
         val attack = onsets(wave)
-        return match(attack, notesMs)
+        return match(attack, notesMs, allowIntro)
     }
 
     /** Weight changing energy at several frequencies, rather than choosing the loudest passage. */
@@ -61,7 +61,7 @@ internal object Alignment {
         return raw
     }
 
-    internal suspend fun match(attack: DoubleArray, notesMs: IntArray): Estimate {
+    internal suspend fun match(attack: DoubleArray, notesMs: IntArray, allowIntro: Boolean = false): Estimate {
         val bins = notesMs.filter { it in 0..240_000 }.map { (it + 2) / STEP }.sorted()
         if (attack.size < 256 || bins.size < 16) return Estimate(0, false)
         // Suppress sustained energy, sample each nearby transient only once.
@@ -94,8 +94,11 @@ internal object Alignment {
             weights[i] = sqrt((n - start).toDouble()) * if (gap > 100) 2.2 else if (gap > 42) 1.35 else 1.0
         }
         val sum = weights.sum()
-        val score = DoubleArray(LIMIT * 2 + 1)
-        for (lag in -LIMIT..LIMIT) {
+        // Player recordings can have a title screen before the chart starts. Limit the extra
+        // search by the length of the recording after its last required note.
+        val lead = if (allowIntro) (attack.size - times.last() + 1000 / STEP).coerceIn(LIMIT, 60_000 / STEP) else LIMIT
+        val score = DoubleArray(lead + LIMIT + 1)
+        for (lag in -lead..LIMIT) {
             if (lag % 128 == 0) currentCoroutineContext().ensureActive()
             var total = 0.0
             for (i in times.indices) {
@@ -103,10 +106,10 @@ internal object Alignment {
                 total += weights[i] * if (frame in local.indices) local[frame] else -1.0
             }
             // Small prior for count-ins shorter than a few seconds. Never force two different cuts to fit.
-            score[lag + LIMIT] = total / sum - .008 * abs(lag) * STEP / 1000
+            score[lag + lead] = total / sum - .008 * min(abs(lag), LIMIT) * STEP / 1000
         }
         val best = score.indices.maxBy { score[it] }
         val second = score.indices.filter { abs(it - best) >= 15 }.maxOf { score[it] }
-        return Estimate((best - LIMIT) * STEP, score[best] > .18 && score[best] - second > .022)
+        return Estimate((best - lead) * STEP, score[best] > .18 && score[best] - second > .022)
     }
 }

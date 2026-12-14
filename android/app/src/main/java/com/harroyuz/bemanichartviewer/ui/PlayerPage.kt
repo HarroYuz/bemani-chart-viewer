@@ -61,7 +61,7 @@ internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song
                 }
             }
             when (val chart = data) {
-                is Dance -> DancePlayer(chart.chart, song.id)
+                is Dance -> DancePlayer(chart.chart, song.id, sheet.label)
                 is Sequence -> HighwayPlayer(chart, sheet, song.id, song.title)
                 null -> Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally) {
