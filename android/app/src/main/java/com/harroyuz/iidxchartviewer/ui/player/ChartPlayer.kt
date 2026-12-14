@@ -2,11 +2,12 @@ package com.harroyuz.iidxchartviewer.ui.player
 
 import androidx.activity.compose.BackHandler
 import com.harroyuz.bemanichartviewer.player.LoopButton
-import com.harroyuz.bemanichartviewer.player.Practice
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.runtime.DisposableEffect
+import com.harroyuz.bemanichartviewer.player.MusicButton
+import com.harroyuz.bemanichartviewer.player.MusicStatus
+import com.harroyuz.bemanichartviewer.player.rememberTransport
+import com.harroyuz.bemanichartviewer.data.MusicIndex
+import com.harroyuz.bemanichartviewer.data.Game
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,7 +44,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.SpanStyle
@@ -62,7 +62,6 @@ import com.harroyuz.iidxchartviewer.ui.theme.Orange
 import com.harroyuz.iidxchartviewer.ui.theme.PlayerBackground
 import com.harroyuz.iidxchartviewer.ui.theme.Purple
 import java.util.Locale
-import kotlinx.coroutines.isActive
 
 private fun formatPlayerTime(seconds: Float): String {
     val total = seconds.coerceAtLeast(0f).toInt()
@@ -105,7 +104,6 @@ private fun PlayerTimeline(
     data: TextageChartData,
     currentBeatState: State<Float>,
     duration: Float,
-    onPlayingChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onSeek: (Float) -> Unit,
 ) {
@@ -142,7 +140,6 @@ private fun PlayerTimeline(
         Slider(
             value = progress,
             onValueChange = {
-                onPlayingChange(false)
                 onSeek(data.beatAtSeconds(it * totalSeconds).coerceIn(0f, duration))
             },
             thumb = {
@@ -171,16 +168,17 @@ internal fun ChartPlayer(
     onSettingsChange: (PlayerSettings) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var playing by remember(data.chart.id) { mutableStateOf(false) }
-    val loop = remember(data.chart.id) { Practice() }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(data.chart.id, lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) playing = false }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+    val duration = data.durationBeats.coerceAtLeast(4f)
+    val totalMeasures = data.measureCount().coerceAtLeast(1)
+    val key = remember(data.chart) { MusicIndex.slug(data.chart) ?: data.chart.id }
+    val choices = remember(key) { MusicIndex.options(Game.IIDX, key) }
+    val t = rememberTransport(data, data.secondsAtBeat(duration).toDouble(), choices, "IIDX-$key", title = data.chart.title) {
+        data.notes.map { (data.noteStartSeconds(it) * 1000f).roundToInt() }.toIntArray()
     }
-    val currentBeatState = remember(data.chart.id) { mutableStateOf(0f) }
-    var beatBeforeConfig by remember(data.chart.id) { mutableStateOf<Float?>(null) }
+    val currentBeatState = remember(data, t) {
+        derivedStateOf { data.beatAtSeconds(t.position.toFloat()).coerceIn(0f, duration) }
+    }
+    fun seekBeat(beat: Float) = t.seek(data.secondsAtBeat(beat.coerceIn(0f, duration)).toDouble())
     var previewSettings by remember(data.chart.id) { mutableStateOf<PlayerSettings?>(null) }
     val activeSettings = previewSettings ?: settings
     val safeSpeed = activeSettings.safeSpeed
@@ -207,45 +205,9 @@ internal fun ChartPlayer(
         rotary = null
     }
     BackHandler(rotaryKind != null) { finishRotary() }
-    LaunchedEffect(data.chart.id, configExpanded) {
-        if (configExpanded) {
-            beatBeforeConfig = currentBeatState.value
-            currentBeatState.value = 0f
-            playing = true
-        } else {
-            if (rotaryKind != null) finishRotary()
-            beatBeforeConfig?.let { savedBeat ->
-                playing = false
-                currentBeatState.value = savedBeat
-                beatBeforeConfig = null
-            }
-        }
-    }
-    val duration = data.durationBeats.coerceAtLeast(4f)
-    val totalMeasures = data.measureCount().coerceAtLeast(1)
-
-    LaunchedEffect(data.chart.id, playing, configExpanded) {
-        if (!playing) return@LaunchedEffect
-        var lastFrameNanos = 0L
-        while (isActive) {
-            val frameNanos = withFrameNanos { it }
-            // A restored position must not advance while effect cancellation is pending.
-            if (!playing) break
-            if (lastFrameNanos == 0L) {
-                lastFrameNanos = frameNanos
-                continue
-            }
-            val seconds = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, .25f)
-            lastFrameNanos = frameNanos
-            val nextTime = data.secondsAtBeat(currentBeatState.value) + seconds
-            val restart = if (configExpanded) null else loop.region.restartAt(nextTime.toDouble())
-            val nextBeat = data.beatAtSeconds(restart?.toFloat() ?: nextTime)
-            currentBeatState.value = nextBeat
-            if (nextBeat >= duration) {
-                currentBeatState.value = duration
-                playing = false
-            }
-        }
+    LaunchedEffect(t, configExpanded) {
+        if (!configExpanded && rotaryKind != null) finishRotary()
+        t.preview(configExpanded)
     }
 
     Box(modifier.fillMaxWidth().clipToBounds().onGloballyPositioned { rootPosition = it.positionInRoot() }) {
@@ -256,12 +218,12 @@ internal fun ChartPlayer(
                         Text("谱面播放器", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         PlayerLiveStats(data, currentBeatState, totalMeasures)
                     }
-                    if (!configExpanded) LoopButton(loop, { data.secondsAtBeat(currentBeatState.value).toDouble() }) {
-                        currentBeatState.value = data.beatAtSeconds(it.toFloat())
+                    if (!configExpanded) {
+                        LoopButton(t.loop, { t.position }, t::rewind)
+                        MusicButton(t)
                     }
                     TextButton(
                         onClick = {
-                            playing = false
                             val currentBeat = currentBeatState.value
                             val currentMeasure = data.measureAt(currentBeat).coerceIn(1, totalMeasures)
                             val measureStart = data.measureStart(currentMeasure)
@@ -270,39 +232,35 @@ internal fun ChartPlayer(
                             } else {
                                 currentMeasure
                             }
-                            currentBeatState.value = data.measureStart(targetMeasure.coerceAtLeast(1))
+                            seekBeat(data.measureStart(targetMeasure.coerceAtLeast(1)))
                         },
                         modifier = Modifier.size(34.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                     ) { Text("|‹", color = Purple, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
                     TextButton(
-                        onClick = {
-                            if (!playing && currentBeatState.value >= duration) currentBeatState.value = 0f
-                            playing = !playing
-                        },
+                        onClick = t::toggle,
                         modifier = Modifier.size(42.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                    ) { Text(if (playing) "Ⅱ" else "▶", color = Purple, fontSize = 21.sp, fontWeight = FontWeight.Bold) }
+                    ) { Text(if (t.playing) "Ⅱ" else "▶", color = Purple, fontSize = 21.sp, fontWeight = FontWeight.Bold) }
                     TextButton(
                         onClick = {
-                            playing = false
                             val currentMeasure = data.measureAt(currentBeatState.value).coerceIn(1, totalMeasures)
-                            currentBeatState.value = if (currentMeasure >= totalMeasures) {
+                            seekBeat(if (currentMeasure >= totalMeasures) {
                                 duration
                             } else {
                                 data.measureStart(currentMeasure + 1).coerceAtMost(duration)
-                            }
+                            })
                         },
                         modifier = Modifier.size(34.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                     ) { Text("›|", color = Purple, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
                 }
+                if (!configExpanded) MusicStatus(t)
                 PlayerTimeline(
                     data = data,
                     currentBeatState = currentBeatState,
                     duration = duration,
-                    onPlayingChange = { playing = it },
-                    onSeek = { currentBeatState.value = it },
+                    onSeek = ::seekBeat,
                 )
                 Spacer(Modifier.height(8.dp))
             }
@@ -333,8 +291,8 @@ internal fun ChartPlayer(
                         randomMapping1P = activeSettings.safeRandomMapping1P,
                         randomMapping2P = activeSettings.safeRandomMapping2P,
                         tailHeightPx = with(density) { tailHeight.toPx() },
-                        onScrubStart = { playing = false },
-                        onCurrentBeatChange = { currentBeatState.value = it.coerceIn(0f, duration) },
+                        onScrubStart = t::pause,
+                        onCurrentBeatChange = ::seekBeat,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

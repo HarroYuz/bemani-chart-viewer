@@ -46,6 +46,7 @@ internal fun SongInfoHeader(
     modifier: Modifier = Modifier,
     detail: Boolean = false,
     notes: String? = null,
+    musicBadge: String? = null,
 ) {
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -57,6 +58,7 @@ internal fun SongInfoHeader(
                         overflow = TextOverflow.Ellipsis, onCopy = onCopyText)
                 }
             }
+            if (musicBadge != null) Text("♫ $musicBadge  ", color = NormalBlue, fontSize = 12.sp)
             ChartVersionLabel(
                 version, status,
                 Modifier.layout { measurable, constraints ->

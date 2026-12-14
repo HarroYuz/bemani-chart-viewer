@@ -1,7 +1,10 @@
 package com.harroyuz.bemanichartviewer
 
 import com.harroyuz.iidxchartviewer.data.remote.firenet.FireNetRepository
+import android.content.ComponentCallbacks2
 import android.content.Intent
+import com.harroyuz.bemanichartviewer.data.AudioFiles
+import com.harroyuz.bemanichartviewer.player.RecentWave
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -32,8 +35,17 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { FireNetRepository.get(this@MainActivity).sync() }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            RecentWave.clear()
+            AudioFiles.clear()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AudioFiles.initialize(applicationContext)
         configureSystemBars()
         setContent { IidxTheme { Root(viewModel, library) } }
         lifecycleScope.launch {

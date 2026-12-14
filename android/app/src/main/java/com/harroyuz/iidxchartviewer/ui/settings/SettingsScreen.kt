@@ -174,13 +174,7 @@ internal fun UpdateSettingsScreen(
                 actionLabel = if (updateChecking) "检查中…" else "检查", enabled = !updateChecking, onClick = onCheckForUpdates)
             SettingsActionRow("项目主页", actionLabel = "GitHub", enabled = true, onClick = onOpenGithub)
             HorizontalDivider(color = Outline)
-            SettingsActionRow(
-                title = "清除全部谱面缓存",
-                subtitle = "保留曲库、收藏和成绩，下次读谱时重新获取",
-                actionLabel = "清除",
-                enabled = !syncing,
-                onClick = onClearChartCache,
-            )
+            com.harroyuz.bemanichartviewer.ui.CacheSettings(!syncing, onClearChartCache)
             Text(
                 "BEMANI Charts  ·  ${BuildConfig.VERSION_NAME}",
                 color = Muted,

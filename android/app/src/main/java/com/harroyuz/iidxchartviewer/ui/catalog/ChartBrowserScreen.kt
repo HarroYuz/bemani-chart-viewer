@@ -4,6 +4,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import com.harroyuz.iidxchartviewer.app.AppDestination
 import com.harroyuz.iidxchartviewer.domain.catalog.FavoriteFilter
+import com.harroyuz.bemanichartviewer.data.Game
+import com.harroyuz.bemanichartviewer.data.MusicFilter
+import com.harroyuz.bemanichartviewer.ui.rememberLocalMusic
 import com.harroyuz.iidxchartviewer.domain.catalog.preferredChartOrder
 import com.harroyuz.iidxchartviewer.ui.components.RetainedPage
 import androidx.compose.foundation.layout.WindowInsets
@@ -137,6 +140,8 @@ internal fun ChartBrowserScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var filterExpanded by rememberSaveable { mutableStateOf(false) }
     var results by rememberSaveable { mutableStateOf(ResultFilters()) }
+    val localMusic = rememberLocalMusic(Game.IIDX, visible = !showingDetail && destination == AppDestination.CATALOG)
+    var musicFilter by rememberSaveable { mutableStateOf(MusicFilter.ALL) }
     var favoriteFilter by rememberSaveable { mutableStateOf(FavoriteFilter.ALL) }
     var selectedVersions by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var selectedLevels by rememberSaveable { mutableStateOf(emptyList<Int>()) }
@@ -161,6 +166,7 @@ internal fun ChartBrowserScreen(
         includeDeleted = true
         includeConsumer = true
         includeCurrent = true
+        musicFilter = MusicFilter.ALL
         favoriteFilter = FavoriteFilter.ALL
         searchGenreEnabled = true
         searchTitleEnabled = true
@@ -258,6 +264,7 @@ internal fun ChartBrowserScreen(
                     allSongs,
                     favoriteSongKeys,
                     favoriteFilter,
+                    musicFilter, localMusic,
                     query,
                     selectedVersions,
                     selectedLevels,
@@ -272,6 +279,7 @@ internal fun ChartBrowserScreen(
                         if (!favoriteFilter.matches(song.key in favoriteSongKeys)) return@mapNotNull null
                         val matchingCharts = song.charts.filter {
                             (!results.active || resultMatches?.contains(it.id) == true) &&
+                                musicFilter.matches(it, localMusic) &&
                                 it.matchesCatalogFilters(versions, levels, selectedTypes)
                         }
                         val searchText = buildList {
@@ -355,7 +363,7 @@ internal fun ChartBrowserScreen(
                             }) {
                                 FunnelIcon(
                                     if (
-                                        filterExpanded || results.active || favoriteFilter != FavoriteFilter.ALL ||
+                                        filterExpanded || musicFilter != MusicFilter.ALL || results.active || favoriteFilter != FavoriteFilter.ALL ||
                                         selectedVersions.isNotEmpty() ||
                                         selectedLevels.isNotEmpty() ||
                                         selectedTypes.size < catalogSongTypes.size ||
@@ -367,6 +375,7 @@ internal fun ChartBrowserScreen(
                         val activeFilterSummary = buildList {
                             if (selectedSearchDimensionCount < 3) add("仅搜索${searchDimensions.joinToString("/")}")
                             addAll(results.summary())
+                            if (musicFilter != MusicFilter.ALL) add(musicFilter.label)
                             if (favoriteFilter != FavoriteFilter.ALL) add("收藏状态：${favoriteFilter.label}")
                             if (selectedVersions.isNotEmpty()) {
                                 add("版本 ${versionOptions.filter { it.value in selectedVersions }.joinToString("/") { it.abbreviation }}")
@@ -392,6 +401,8 @@ internal fun ChartBrowserScreen(
                                 groupOptions = tableIndex?.groupOptions.orEmpty(),
                                 favoriteFilter = favoriteFilter,
                                 onFavoriteToggle = { favoriteFilter = favoriteFilter.toggle(it) },
+                                musicFilter = musicFilter,
+                                onMusicChange = { musicFilter = it; catalogListState.requestScrollToItem(0) },
                                 searchFields = searchDimensions,
                                 onSearchFieldToggle = { field ->
                                     when (field) {
@@ -464,7 +475,7 @@ internal fun ChartBrowserScreen(
                     if (songs.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().weight(1f), state = catalogListState) {
                         itemsIndexed(songs, key = { _, song -> song.key }) { index, song ->
                             SongGroupRow(
-                                song = song,
+                                song = song, local = localMusic,
                                 isFavorite = song.key in favoriteSongKeys,
                                 onToggleFavorite = { onToggleFavoriteSong(song.key) },
                                 scores = scores,

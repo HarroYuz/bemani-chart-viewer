@@ -4,7 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import com.harroyuz.bemanichartviewer.player.LoopButton
-import com.harroyuz.bemanichartviewer.player.Practice
+import com.harroyuz.bemanichartviewer.player.MusicButton
+import com.harroyuz.bemanichartviewer.player.MusicStatus
+import com.harroyuz.bemanichartviewer.player.rememberTransport
+import com.harroyuz.bemanichartviewer.data.Game
+import com.harroyuz.bemanichartviewer.data.MusicIndex
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -38,22 +42,20 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.harroyuz.ddrchartviewer.data.local.PlayerSettingsCodec
 import com.harroyuz.ddrchartviewer.domain.*
-import kotlinx.coroutines.isActive
 import java.util.Locale
 import kotlin.math.*
 
-@Composable internal fun DancePlayer(chart: ChartData) {
+@Composable internal fun DancePlayer(chart: ChartData, songId: String) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("dance", 0) }
     val timeline = chart.timeline
-    var position by rememberSaveable { mutableDoubleStateOf(timeline.start) }
-    val loop = remember { Practice() }
-    var playing by remember { mutableStateOf(false) }
+    val choices = remember(songId) { MusicIndex.options(Game.DDR, songId) }
+    val t = rememberTransport(chart, timeline.duration, choices, "DDR-$songId", timeline.start, title = chart.title) {
+        chart.notes.map { (timeline.timeAt(it.beat) * 1000).roundToInt() }.toIntArray()
+    }
+    val position = t.position
     var settings by remember { mutableStateOf(PlayerSettingsCodec.decode(preferences.getString(chart.mode.name, null), null)) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var rotaryKind by remember { mutableStateOf<PlayerNumber?>(null) }
@@ -70,25 +72,6 @@ import kotlin.math.*
     BackHandler(expanded || rotaryKind != null) {
         if (rotaryKind != null) finishRotary() else expanded = false
     }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) playing = false }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(playing) {
-        if (playing) {
-            var last = withFrameNanos { it }
-            while (isActive) {
-                val now = withFrameNanos { it }
-                if (!playing) break
-                val next = position + (now - last) / 1_000_000_000.0
-                position = loop.region.restartAt(next) ?: next.coerceAtMost(timeline.duration)
-                last = now
-                if (position >= timeline.duration) { playing = false; break }
-            }
-        }
-    }
     Box(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned { rootPosition = it.positionInRoot() }) {
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -96,24 +79,25 @@ import kotlin.math.*
                     Text("谱面播放器", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     AutoScrollingText("BPM ${"%.1f".format(Locale.ROOT, timeline.bpmAt(position))} · 小节 ${(timeline.beatAt(position).coerceAtLeast(0.0) / 4).toInt() + 1}", color = Muted, fontSize = 11.sp)
                 }
-                LoopButton(loop, { position }) { position = it }
-                TextButton({ playing = false; loop.clear(); position = timeline.start }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(38.dp)) { AutoScrollingText("重置", fontSize = 11.sp) }
+                LoopButton(t.loop, { position }, t::rewind)
+                MusicButton(t)
+                TextButton({ t.loop.clear(); t.seek(timeline.start) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(38.dp)) { AutoScrollingText("重置", fontSize = 11.sp) }
                 TextButton({
-                    playing = false
                     val beat = timeline.beatAt(position)
                     val start = floor(beat / 4) * 4
-                    position = timeline.timeAt((if (beat <= start + .001) start - 4 else start).coerceAtLeast(0.0)).coerceIn(timeline.start, timeline.duration)
+                    t.seek(timeline.timeAt((if (beat <= start + .001) start - 4 else start).coerceAtLeast(0.0)))
                 }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(34.dp).semantics { contentDescription = "上一小节" }) { Text("|‹", fontSize = 18.sp) }
-                TextButton({ if (position >= timeline.duration) position = timeline.start; playing = !playing }, contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.width(42.dp).semantics { contentDescription = if (playing) "暂停" else "播放" }) { Text(if (playing) "Ⅱ" else "▶", fontSize = 21.sp) }
-                TextButton({ playing = false; position = timeline.timeAt(((floor(timeline.beatAt(position) / 4) + 1) * 4).coerceIn(0.0, chart.endBeat)).coerceIn(timeline.start, timeline.duration) },
+                TextButton(t::toggle, contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.width(42.dp).semantics { contentDescription = if (t.playing) "暂停" else "播放" }) { Text(if (t.playing) "Ⅱ" else "▶", fontSize = 21.sp) }
+                TextButton({ t.seek(timeline.timeAt(((floor(timeline.beatAt(position) / 4) + 1) * 4).coerceIn(0.0, chart.endBeat))) },
                     contentPadding = PaddingValues(0.dp), modifier = Modifier.width(34.dp).semantics { contentDescription = "下一小节" }) { Text("›|", fontSize = 18.sp) }
             }
+            MusicStatus(t)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 AutoScrollingText("${clock(position)} / ${clock(timeline.duration)}", color = Muted, fontSize = 10.sp)
                 AutoScrollingText("${chart.notes.size} 音符 · 拖动谱面定位", color = Muted, fontSize = 10.sp)
             }
-            Slider(value = position.toFloat().coerceIn(timeline.start.toFloat(), timeline.duration.toFloat()), onValueChange = { playing = false; position = it.toDouble() },
+            Slider(value = position.toFloat().coerceIn(timeline.start.toFloat(), timeline.duration.toFloat()), onValueChange = { t.seek(it.toDouble()) },
                 valueRange = timeline.start.toFloat()..timeline.duration.toFloat(), modifier = Modifier.height(32.dp))
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 // Expanding the panel overlays the field without changing scroll calibration.
@@ -121,8 +105,7 @@ import kotlin.math.*
                 val tail = minOf(44.dp, available / 3)
                 val field = tail + playerFieldHeight((available - tail).value, settings.fieldHeight).dp
                 ChartCanvas(chart, position, settings, Modifier.height(field).fillMaxWidth()) { beatDelta ->
-                    playing = false
-                    position = timeline.timeAt((timeline.beatAt(position) + beatDelta).coerceIn(0.0, chart.endBeat)).coerceIn(timeline.start, timeline.duration)
+                    t.seek(timeline.timeAt((timeline.beatAt(t.position) + beatDelta).coerceIn(0.0, chart.endBeat)))
                 }
                 PlayerConfigPanel(settings, chart.mode, expanded, { expanded = it }, ::update,
                     onRotaryStart = { kind, point ->

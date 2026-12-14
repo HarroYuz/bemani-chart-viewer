@@ -1,3 +1,41 @@
+# 0.2.0 验证记录
+
+2026-12-14 在两台 Android 36.1 模拟器上分开测试联网与离线场景。以下是抽样验证。没有用真实 BJM 或 Firenet 账号同步，也没有用实体设备扬声器或蓝牙耳机测出音延迟。
+
+## 安装包与测试
+
+- Debug、Android 测试包及启用 R8 的 Release 均构建成功。238 项 JVM 单元测试通过，失败、错误及跳过均为 0。覆盖解析、延迟换算、缓存损坏、LRU、跨游戏复用、收藏转移与按需清理。Android Lint 报告有 0 个错误、38 个警告和 8 个提示。
+- 1 项 Android 设备测试通过。在模拟器上生成三轨 48 kHz Opus 和 44.1 kHz WAV 伴奏，从加密缓存重读后混音。用 725 ms 的谱面起点和 500 ms 的伴奏偏移，检查伴奏开始前、播放中、结束后两声道能量。该测试不依赖远端站点或歌曲文件。
+- Release 包名为 `com.harroyuz.bemanichartviewer`，versionCode 为 2，最低 API 26。检查压缩包中的文件名和音频文件头，未发现歌曲或签名私钥。签名证书 SHA-256 与 0.1.0、独立版 IIDX 和 DDR 一致，证书名称为 Android Debug。
+- APK 共 2,479,604 字节，SHA-256 为 `4901473e31713e0d4c4db90ab46dea387cbf7d5989877360a9ad304e0f21ccf9`。从 GitHub 草稿取回 APK 后，逐字节比对与签名验证都通过。在另一个干净的模拟器中先安装 0.1.0，再用取回的附件执行覆盖安装。系统记录的应用 UID 和首次安装时间未变，版本号从 1 升至 2。
+
+## 音源与缓存
+
+| 场景 | 检查结果 |
+| --- | --- |
+| Elemental Creation | IIDX、DDR、SDVX 共用同一份约 5.9 MB 的混音文件。前两款的预设起点为 408 ms，SDVX 为 972 ms。分别打开各游戏的谱面后断网重试，核对了跨游戏复用。 |
+| 收藏与取消收藏 | 收藏关联曲目后，已下载的歌曲转入收藏目录。全部取消收藏时回到普通目录。更改普通上限和按曲目清理 Key 音均不删除谱面。 |
+| 覆盖安装与断网 | 用签名 Release 覆盖测试版，关闭模拟器 Wi-Fi 和移动数据。SDVX EXH 17 保留了 +50 ms 微调，实际起点显示 1022 ms。DDR VOLAQUAS EXP 保留 10 秒片段，自动定位至约 1 分 24 秒。两台模拟器的 MediaPlayer 均进入播放状态。 |
+| GTDR 2105 | 分别检查公开整曲混音和鼓、吉他、贝斯合奏。三轨 Key 音共约 3.1 MB。签名 Release 断网冷启动后可以复用，保留 +25 ms 调整。模拟器重建三轨合奏时，本地解码需要数十秒。三轨本身没有独立 BGM。外加独立伴奏的同步由合成测试信号验证。 |
+| 慢速网络 | 在测试网络下，部分整曲首次加载耗时约 4 至 8 分钟。下载期间可取消或先静音读谱。首次加载用时随网络和站点变化。 |
+
+### 复查方法
+
+运行以下任务时，将两个路径替换成本机的谱面样本目录。测试数据不随应用分发。曲库检查的文件列表见下方 0.1.0 记录。
+
+```sh
+./gradlew -p android :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleRelease :app:lintDebug
+./gradlew -p android :app:connectedDebugAndroidTest
+./gradlew -p android :app:auditLibraries -Pfixtures=/absolute/path/to/fixtures
+./gradlew -p android :app:auditMusic -PmusicFixtures=/absolute/path/to/music-fixtures
+```
+
+音源核对目录包含 Windows-31J 编码的 Textage 脚本 `titletbl.js`、`actbl.js`、`datatbl.js`、`bms2jsh.js` 及 `iidx/<slug>.html`，另有 UTF-8 编码的 `ddr/<id>.json`、`gtdr/<id>.dtx`（鼓谱）、`sdvx/<id>.json`。GTDR 和 SDVX 每曲取一份高难度谱面。编号由 [MusicIndex](../android/app/src/main/java/com/harroyuz/bemanichartviewer/data/Music.kt) 和[录音映射](../android/app/src/main/java/com/harroyuz/bemanichartviewer/data/Recordings.kt) 确定。
+
+`auditMusic` 成功解析 386 份不同的谱面来源，检查整曲候选时长、试听片段范围，并将跨游戏合奏的起点与鼓谱音符时间比对。分段检查将全曲音符按数量分成三部分，容差为 ±35 ms。具体曲目数见[音源清单](music.md)。这些检查不涵盖逐首试听，也无法保证第三方站点持续可用。
+
+---
+
 # 0.1.0 验证记录
 
 2026-12-14 在 Android 36.1 模拟器上检查。未使用真实账号，未在实体手机或蓝牙耳机上校准出音延迟。数据源会更新，以下数量为验证时的结果。

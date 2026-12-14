@@ -26,6 +26,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.harroyuz.bemanichartviewer.LibraryModel
 import com.harroyuz.bemanichartviewer.data.Game
+import com.harroyuz.bemanichartviewer.data.AudioFiles
+import com.harroyuz.bemanichartviewer.data.MusicIndex
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.harroyuz.iidxchartviewer.app.AppDestination
 import com.harroyuz.iidxchartviewer.app.AppViewModel
 import com.harroyuz.iidxchartviewer.ui.AppRoute
@@ -42,6 +46,24 @@ internal val Game.accent get() = when (this) {
 @Composable
 internal fun Root(iidx: AppViewModel, model: LibraryModel) {
     val state = rememberSaveableStateHolder()
+    val favorites = model.libraries.mapValues { it.value.stars }
+    val iidxStars = iidx.favoriteSongKeys
+    val charts = iidx.appState.charts
+    val groups = iidx.appState.songGroups
+    LaunchedEffect(favorites, iidxStars, charts, groups) {
+        withContext(Dispatchers.IO) {
+            val others = buildSet {
+                favorites.forEach { (game, ids) -> ids.forEach { add("$game-$it") } }
+            }
+            val starred = if (charts.isEmpty() || groups.isEmpty()) null else buildSet<String> {
+                val ids = groups.asSequence().filter { it.key in iidxStars }.flatMap { it.chartIds }.toSet()
+                if (ids.isNotEmpty()) charts.forEach { chart ->
+                    if (chart.id in ids) add("IIDX-${MusicIndex.slug(chart) ?: chart.id}")
+                }
+            }
+            AudioFiles.updateFavorites(others, starred)
+        }
+    }
     val destination = iidx.destination
     val game = if (destination == AppDestination.CATALOG) model.game else Game.IIDX
     val library = model.libraries[game]

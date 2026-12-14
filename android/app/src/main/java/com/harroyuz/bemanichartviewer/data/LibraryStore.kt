@@ -40,8 +40,6 @@ internal class LibraryStore(context: Context) {
     private val files = File(context.filesDir, "libraries").apply { mkdirs() }
     private val cache = chartDirectory(context).apply { mkdirs() }
     private val credits = File(files, "credits")
-    private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(40, TimeUnit.SECONDS).callTimeout(70, TimeUnit.SECONDS).build()
     val jackets = JacketRepository(context)
 
     private fun file(game: Game) = File(files, game.name)
@@ -115,28 +113,17 @@ internal class LibraryStore(context: Context) {
         val name = if (game == Game.DDR) "DDR-$id" else "$game-$id-${sheet.style}-${sheet.code}"
         val file = File(cache, name)
         val old = if (file.isFile) runCatching { decode(file.readText()) }.getOrNull() else null
-        if (old != null && System.currentTimeMillis() - file.lastModified() in 0L until DAY) return@withContext old
+        if (old != null) return@withContext old
+        val data = text(url)
+        val parsed = decode(data)
+        currentCoroutineContext().ensureActive()
+        // A playable chart should remain available even if the disk is full.
         try {
-            val data = text(url)
-            val parsed = decode(data)
-            currentCoroutineContext().ensureActive()
-            // Low storage should still allow viewing a successfully downloaded chart.
-            try {
-                file.replace(data.toByteArray())
-            } catch (_: IOException) {
-                return@withContext parsed
-            }
-            var size = 0L
-            cache.listFiles().orEmpty().sortedByDescending { it.lastModified() }.forEach {
-                size += it.length()
-                if (size > 120L * 1024 * 1024 && it != file && !it.name.endsWith(".tmp")) it.delete()
-            }
-            parsed
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            old ?: throw e
+            file.replace(data.toByteArray())
+        } catch (_: IOException) {
+            return@withContext parsed
         }
+        parsed
     }
 
     private fun File.replace(bytes: ByteArray) {
@@ -151,34 +138,31 @@ internal class LibraryStore(context: Context) {
     }
 
     private suspend fun text(url: String) = fetch(url).toString(Charsets.UTF_8)
-    suspend fun audio(id: String, style: Style): ByteArray {
-        require(id.matches(Regex("[0-9]{4,6}")) && style in Game.GTDR.modes)
-        return fetch("$BAND_HOST/$id/${style.track}.opus").also {
-            require(it.size >= 4 && it.decodeToString(0, 4) == "OggS") { "音频格式不支持" }
-        }
-    }
+}
 
-    private suspend fun fetch(url: String): ByteArray = suspendCancellableCoroutine { continuation ->
-        val call = client.newCall(Request.Builder().url(url).header("User-Agent", "BemaniCharts/0.1 (Android)").build())
-        continuation.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
-            override fun onResponse(call: Call, response: Response) {
-                val data = try {
-                    response.use {
-                        if (it.code == 404) error("数据源暂未收录该内容")
-                        check(it.isSuccessful) { "数据源请求失败（HTTP ${it.code}）" }
-                        val body = it.body ?: error("数据源返回空内容")
-                        val limit = 16L * 1024 * 1024
-                        require(body.contentLength() <= limit && !body.source().request(limit + 1)) { "文件超过读取上限" }
-                        body.bytes()
-                    }
-                } catch (e: Exception) {
-                    continuation.resumeWithException(e)
-                    return
+private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(40, TimeUnit.SECONDS).callTimeout(70, TimeUnit.SECONDS).build()
+
+private suspend fun fetch(url: String): ByteArray = suspendCancellableCoroutine { continuation ->
+    val call = client.newCall(Request.Builder().url(url).header("User-Agent", "BemaniCharts/0.2 (Android)").build())
+    continuation.invokeOnCancellation { call.cancel() }
+    call.enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+        override fun onResponse(call: Call, response: Response) {
+            val data = try {
+                response.use {
+                    if (it.code == 404) error("数据源暂未收录该内容")
+                    check(it.isSuccessful) { "数据源请求失败（HTTP ${it.code}）" }
+                    val body = it.body ?: error("数据源返回空内容")
+                    val limit = 16L * 1024 * 1024
+                    require(body.contentLength() <= limit && !body.source().request(limit + 1)) { "文件超过读取上限" }
+                    body.bytes()
                 }
-                continuation.resume(data)
+            } catch (e: Exception) {
+                continuation.resumeWithException(e)
+                return
             }
-        })
-    }
+            continuation.resume(data)
+        }
+    })
 }

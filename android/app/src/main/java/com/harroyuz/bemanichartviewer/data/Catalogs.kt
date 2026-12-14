@@ -25,11 +25,13 @@ internal object Catalogs {
             val artist = candidates.singleOrNull() ?: candidates.singleOrNull { music ->
                 (0..8).all { music.level(it) == (levels[it] ?: 0) }
             }
+            val music = MusicIndex.lookup(Game.DDR, song.id)
             val sheets = song.charts.map { ref ->
                 val suffix = difficultySuffix(ref.level, ref.constant).orEmpty()
                 Sheet(if (ref.slot < 5) Style.SP else Style.DP, ref.slot.toString(),
                     danceLabels[ref.difficulty.ordinal], ((ref.constant ?: ref.level.toDouble()) * 100).roundToInt(),
-                    ref.level.toString() + suffix, info = ref.difficulty.shortName)
+                    ref.level.toString() + suffix, audio = music != null, mixed = music is Music.Recording,
+                    info = ref.difficulty.shortName)
             }
             Track(song.id, song.title, artist?.artist.orEmpty(),
                 danceVersions.getOrElse(song.version) { "DDR ${song.version}" }, song.version,
@@ -52,16 +54,20 @@ internal object Catalogs {
             if (available.length() == 0) return@mapNotNull null
             val audio = s.getJSONArray("audio")
             val levels = s.getJSONArray("xg_diff_list")
+            val mixed = MusicIndex.lookup(Game.GTDR, id) is Music.Recording
+            val parts = (0 until audio.length()).map { audio.getString(it) }.toSet()
+            val allParts = !s.optBoolean("b_long") && Game.GTDR.modes.all { it.code in parts }
             val sheets = Game.GTDR.modes.flatMap { style ->
                 val list = available.optJSONArray(style.code) ?: JSONArray()
-                val hasAudio = (0 until audio.length()).any { audio.getString(it) == style.code }
+                val hasAudio = style.code in parts
                 // The database puts GF before DM even though the chart list starts with drums.
                 val base = when (style) { Style.GUITAR -> 0; Style.DRUM -> 5; else -> 10 }
                 bandGrades.mapIndexedNotNull { i, code ->
                     if ((0 until list.length()).none { list.getString(it) == code }) return@mapIndexedNotNull null
                     val level = levels.getInt(base + i).takeIf { it > 0 } ?: -1
                     Sheet(style, code, if (code == "mst") "MAS" else code.uppercase(),
-                        level, if (level > 0) "%.2f".format(Locale.ROOT, level / 100.0) else "–", audio = hasAudio)
+                        level, if (level > 0) "%.2f".format(Locale.ROOT, level / 100.0) else "–", audio = hasAudio,
+                        allParts = allParts, mixed = mixed)
                 }
             }
             if (sheets.isEmpty()) return@mapNotNull null
@@ -100,7 +106,9 @@ internal object Catalogs {
             }.orEmpty().uppercase()
             val info = listOfNotNull(d.optInt("max_chain").takeIf { it > 0 }?.let { "$it CHAIN" },
                 peak.ifEmpty { null }, d.optString("effected_by").ifBlank { null }).joinToString("  ·  ")
-            Sheet(Style.VOLTEX, code, label, level, d.getString("difnum").removeSuffix(".0"), peak = peak, info = info)
+            val music = MusicIndex.lookup(Game.SDVX, id)
+            Sheet(Style.VOLTEX, code, label, level, d.getString("difnum").removeSuffix(".0"),
+                audio = music != null, mixed = music is Music.Recording, peak = peak, info = info)
         }.filterNotNull()
         val v = s.optInt("version")
         val bpm = listOf(s.optInt("bpm_min"), s.optInt("bpm_max")).distinct().filter { it > 0 }

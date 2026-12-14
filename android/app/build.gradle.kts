@@ -24,8 +24,9 @@ android {
         applicationId = "com.harroyuz.bemanichartviewer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -90,6 +91,8 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("junit:junit:4.13.2")
 }
 
 // Opt-in, offline comparison of public catalog snapshots using the app's real matching code.
@@ -112,5 +115,15 @@ tasks.register<JavaExec>("auditLibraries") {
     doFirst {
         classpath = tasks.named<Test>("testDebugUnitTest").get().classpath
         args(providers.gradleProperty("fixtures").get())
+    }
+}
+
+// Compare chart note times and audio metadata without downloading or packaging songs.
+tasks.register<JavaExec>("auditMusic") {
+    dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
+    mainClass.set("com.harroyuz.bemanichartviewer.MusicAudit")
+    doFirst {
+        classpath = tasks.named<Test>("testDebugUnitTest").get().classpath
+        args(providers.gradleProperty("musicFixtures").get())
     }
 }

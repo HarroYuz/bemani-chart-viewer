@@ -39,6 +39,9 @@ import androidx.compose.ui.unit.sp
 import com.harroyuz.iidxchartviewer.ui.components.BrowseScores
 import com.harroyuz.iidxchartviewer.ui.components.BrowseScore
 import com.harroyuz.iidxchartviewer.domain.model.IidxChart
+import com.harroyuz.bemanichartviewer.data.MusicIndex
+import com.harroyuz.bemanichartviewer.data.MusicAvailability
+import com.harroyuz.bemanichartviewer.data.badge
 import com.harroyuz.iidxchartviewer.domain.score.listScoreRankName
 import com.harroyuz.iidxchartviewer.ui.components.clearFlagColor
 import com.harroyuz.iidxchartviewer.ui.components.clearFlagShortName
@@ -50,6 +53,7 @@ import com.harroyuz.iidxchartviewer.ui.theme.Outline
 @Composable
 internal fun SongGroupRow(
     song: SongGroup,
+    local: MusicAvailability,
     scores: BrowseScores,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
@@ -62,13 +66,14 @@ internal fun SongGroupRow(
     CompositionLocalProvider(
         LocalBrowseMotion provides motion?.takeIf { it.movingSongKey == null || it.movingSongKey == song.key },
     ) {
-        SongGroupContent(song, scores, isFavorite, onToggleFavorite, onOpenSong, onOpenChart, onCopyText, modifier)
+        SongGroupContent(song, local, scores, isFavorite, onToggleFavorite, onOpenSong, onOpenChart, onCopyText, modifier)
     }
 }
 
 @Composable
 private fun SongGroupContent(
     song: SongGroup,
+    local: MusicAvailability,
     scores: BrowseScores,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
@@ -92,6 +97,9 @@ private fun SongGroupContent(
             sourceLabel = song.sourceLabel,
             subtitle = song.subtitle,
             genre = song.genre,
+            musicBadge = song.charts.firstNotNullOfOrNull {
+                local.badge(MusicIndex.slug(it) ?: it.id, MusicIndex.iidx(it)?.badge)
+            },
             composer = song.composer,
             version = song.version,
             status = representative?.arcadeStatus,

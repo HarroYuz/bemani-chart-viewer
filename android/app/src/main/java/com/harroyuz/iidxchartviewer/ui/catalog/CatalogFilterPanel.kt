@@ -1,5 +1,6 @@
 package com.harroyuz.iidxchartviewer.ui.catalog
 
+import com.harroyuz.bemanichartviewer.data.MusicFilter
 import com.harroyuz.iidxchartviewer.data.remote.firenet.TableMetric
 import com.harroyuz.iidxchartviewer.ui.components.clearFlagDetailName
 import com.harroyuz.iidxchartviewer.domain.catalog.FavoriteFilter
@@ -86,6 +87,8 @@ internal fun CatalogFilterPanel(
     onClearLevels: () -> Unit,
     onClearVersions: () -> Unit,
     visualEffectsDisabled: Boolean,
+    musicFilter: MusicFilter = MusicFilter.ALL,
+    onMusicChange: ((MusicFilter) -> Unit)? = null,
     dateSummary: String = "全部",
     dateContent: (@Composable () -> Unit)? = null,
 ) {
@@ -102,6 +105,11 @@ internal fun CatalogFilterPanel(
     ) {
         FilterChoiceRow("关键字搜索范围：", listOf("曲名", "曲师", "曲风"), searchFields::contains, onSearchFieldToggle)
         FilterChoiceRow("曲目类型：", catalogSongTypes, types::contains, onTypeToggle) { it.filterLabel() }
+        if (onMusicChange != null) {
+            FilterChoiceRow("音乐：", MusicFilter.entries, { musicFilter == it }, onMusicChange) {
+                if (it == MusicFilter.AVAILABLE) "有音源" else it.label
+            }
+        }
         FilterChoiceRow("收藏状态：", listOf(true, false), favoriteFilter::matches, onFavoriteToggle) { if (it) "已收藏" else "未收藏" }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterExpansionButton(

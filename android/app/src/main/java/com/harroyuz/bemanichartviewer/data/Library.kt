@@ -23,6 +23,8 @@ internal data class Sheet(
     val level: Int, // Hundredths for stable sorting and exact filters. Negative means unrated.
     val caption: String,
     val audio: Boolean = false,
+    val allParts: Boolean = false,
+    val mixed: Boolean = false,
     val peak: String = "",
     val info: String = "",
 )
@@ -54,17 +56,17 @@ internal data class Filters(
     val versions: List<String> = emptyList(),
     val tag: String = "",
     val peak: String = "",
-    val audio: Boolean = false,
+    val music: MusicFilter = MusicFilter.ALL,
     val fractions: List<String> = emptyList(),
 ) : Serializable {
-    fun match(song: Track, sheet: Sheet, stars: Set<String>): Boolean =
+    fun match(song: Track, sheet: Sheet, stars: Set<String>, local: MusicAvailability = MusicAvailability.EMPTY): Boolean =
         (!favorites || song.id in stars) &&
         (levels.isEmpty() || sheet.level / 100 in levels && sheet.level >= 0) &&
         (difficulties.isEmpty() || sheet.label in difficulties) &&
         (versions.isEmpty() || song.version in versions) &&
         (tag.isEmpty() || tag == song.tag) &&
         (peak.isEmpty() || peak == sheet.peak) &&
-        (!audio || sheet.audio) &&
+        music.matches(sheet.audio, sheet.mixed, song.id, local) &&
         (fractions.isEmpty() || sheet.fraction in fractions)
 }
 internal val Sheet.fraction get() = if ('.' in caption) "." + caption.substringAfter('.') else "无定数"
@@ -72,12 +74,12 @@ internal val Sheet.fraction get() = if ('.' in caption) "." + caption.substringA
 internal data class Match(val song: Track, val hits: List<Sheet>)
 internal fun browse(
     catalog: List<Track>, style: Style, query: String, filters: Filters,
-    stars: Set<String>, order: Order, descending: Boolean,
+    stars: Set<String>, order: Order, descending: Boolean, local: MusicAvailability = MusicAvailability.EMPTY,
 ): List<Match> {
     val words = query.trim().split(Regex("\\s+")).map(::normalize)
     val matches = catalog.mapNotNull { song ->
         if (words.any { it !in song.search }) return@mapNotNull null
-        val hits = song.sheets.filter { it.style == style && filters.match(song, it, stars) }
+        val hits = song.sheets.filter { it.style == style && filters.match(song, it, stars, local) }
         if (hits.isEmpty()) null else Match(song, hits)
     }
     val comparator = when (order) {

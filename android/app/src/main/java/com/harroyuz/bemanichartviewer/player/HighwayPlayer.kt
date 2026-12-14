@@ -19,7 +19,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.harroyuz.bemanichartviewer.data.LibraryStore
+import com.harroyuz.bemanichartviewer.data.Game
+import com.harroyuz.bemanichartviewer.data.Music
+import com.harroyuz.bemanichartviewer.data.MusicIndex
 import com.harroyuz.bemanichartviewer.data.Sequence
 import com.harroyuz.bemanichartviewer.data.Sheet
 import com.harroyuz.bemanichartviewer.data.Style
@@ -45,25 +47,34 @@ internal data class ViewOptions(
 }
 
 @Composable
-internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, store: LibraryStore) {
+internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: String) {
     val context = LocalContext.current
     val mode = sheet.style
     val prefs = remember(mode) { context.getSharedPreferences("field-$mode", 0) }
     var options by remember { mutableStateOf(ViewOptions.read(prefs)) }
     var expanded by remember { mutableStateOf(false) }
     BackHandler(expanded) { expanded = false }
-    val transport = remember(score) { Transport(context, score) }
-    PlaybackEffects(transport, store, id, sheet, options.delay)
-    val music = sheet.audio && score.musicStart != null
+    val game = if (mode == Style.VOLTEX) Game.SDVX else Game.GTDR
+    val cues = remember(score, sheet, id) {
+        buildList {
+            addAll(MusicIndex.options(game, id))
+            if (game == Game.GTDR && sheet.audio && score.musicStart != null) {
+                val start = (score.musicStart * 1000).roundToInt()
+                if (sheet.allParts) add(Music.Ensemble(id, start))
+                add(Music.Instrument(id, mode, start))
+            }
+        }
+    }
+    val transport = rememberTransport(score, score.duration, cues, "$game-$id", delayMs = options.delay, title = title) {
+        score.hits.map { (score.clock.timeAt(it.beat) * 1000).roundToInt() }.toIntArray()
+    }
+    val music = transport.music != null
     val maxBpm = remember(score) { score.clock.bpms.maxOf { it.value } }
     val speed = options.speed / maxBpm
     val upward = (mode == Style.GUITAR || mode == Style.BASS) xor options.reverse
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Controls(transport, music)
-        if (music && (transport.failed || transport.enabled && !transport.ready)) {
-            Text(if (transport.failed) "音源暂不可用，点音乐重试" else "正在缓冲在线音乐…",
-                color = if (transport.failed) Orange else Muted, fontSize = 12.sp)
-        }
+        Controls(transport, score, options.delay + transport.trim)
+        MusicStatus(transport, delay = options.delay + transport.trim)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val height = maxHeight
             Highway(score, mode, transport, options, speed, upward,
@@ -80,7 +91,7 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, store: Lib
                 Surface(Modifier.align(if (upward) Alignment.BottomCenter else Alignment.TopCenter)
                     .fillMaxWidth().heightIn(max = height * .76f), color = CardSurface.copy(alpha = .97f),
                     shape = MaterialTheme.shapes.small) {
-                    Options(mode, music, options) {
+                    Options(mode, music, options, transport::sourceDialog) {
                         if (options.delay != it.delay) transport.pause()
                         options = it
                         it.save(prefs)
@@ -110,8 +121,7 @@ private fun stamp(t: Double): String {
 }
 
 @Composable
-private fun Controls(t: Transport, music: Boolean) {
-    val score = t.score
+private fun Controls(t: Transport, score: Sequence, delay: Int) {
     val position = t.position
     val beat = score.clock.beatAt(position)
     val bar = score.barAt(beat)
@@ -123,14 +133,12 @@ private fun Controls(t: Transport, music: Boolean) {
                 Text("${stamp(position)} / ${stamp(score.duration)}", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
             }
             LoopButton(t.loop, { t.position }, t::rewind)
-            if (music) TextButton(t::toggleMusic, contentPadding = PaddingValues(2.dp)) {
-                Text(if (t.enabled) "♫ 已开" else "♫ 音乐", fontSize = 12.sp)
-            }
+            MusicButton(t, delay)
             NavKey("|‹", "上一小节") {
                 val index = if (beat <= score.bars[bar] + .001) (bar - 1).coerceAtLeast(0) else bar
                 t.seek(score.clock.timeAt(score.bars[index]))
             }
-            FilledIconButton(t::toggle, enabled = !t.enabled || t.ready,
+            FilledIconButton(t::toggle,
                 modifier = Modifier.semantics { contentDescription = if (t.playing) "暂停" else "播放" }) {
                 Text(if (t.playing) "Ⅱ" else "▶", fontSize = 18.sp)
             }
@@ -160,7 +168,7 @@ private fun secondaryName(style: Style) = when (style) {
 }
 
 @Composable
-private fun Options(style: Style, music: Boolean, o: ViewOptions, change: (ViewOptions) -> Unit) {
+private fun Options(style: Style, music: Boolean, o: ViewOptions, sources: () -> Unit, change: (ViewOptions) -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
         Text(if (style == Style.VOLTEX) "M-Mod  ·  ${o.speed}" else "滚动速度  ·  ${o.speed} BPM",
             style = MaterialTheme.typography.titleMedium)
@@ -173,9 +181,10 @@ private fun Options(style: Style, music: Boolean, o: ViewOptions, change: (ViewO
             FilterChip(o.accent, { change(o.copy(accent = !o.accent)) }, { Text(accentName(style)) })
             FilterChip(o.secondary, { change(o.copy(secondary = !o.secondary)) }, { Text(secondaryName(style)) })
         }
+        TextButton(onClick = sources) { Text("切换音源 / 设置在线音乐") }
         if (music) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("音乐延迟  ${o.delay} ms", Modifier.weight(1f), fontSize = 13.sp)
+                Text("本模式全局延迟  ${o.delay} ms", Modifier.weight(1f), fontSize = 13.sp)
                 NavKey("−", "音乐提前 25 毫秒") { change(o.copy(delay = (o.delay - 25).coerceAtLeast(-1000))) }
                 NavKey("+", "音乐延后 25 毫秒") { change(o.copy(delay = (o.delay + 25).coerceAtMost(1000))) }
             }

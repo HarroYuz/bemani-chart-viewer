@@ -28,7 +28,7 @@ class SourcesTest {
             "charts":{"d":["mst"],"g":["mst"],"b":["mst"]},"audio":["d","g"],
             "xg_diff_list":[0,635,805,905,996,0,705,790,935,999,0,625,785,855,965]}}}""").single()
         assertEquals(listOf("9.99", "9.96", "9.65"), song.sheets.map { it.caption })
-        val f = Filters(audio = true, difficulties = listOf("MAS"))
+        val f = Filters(music = MusicFilter.AVAILABLE, difficulties = listOf("MAS"))
         assertTrue(browse(listOf(song), Style.BASS, "", f, emptySet(), Order.LEVEL, true).isEmpty())
         assertEquals(1, browse(listOf(song), Style.DRUM, "ｄａｙ dream", f, emptySet(), Order.LEVEL, false).size)
     }

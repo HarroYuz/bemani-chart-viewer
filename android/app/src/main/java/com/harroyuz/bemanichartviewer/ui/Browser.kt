@@ -44,6 +44,7 @@ import com.harroyuz.iidxchartviewer.ui.theme.*
 internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
     val game = library.type
     val style = library.style
+    val local = rememberLocalMusic(game, style)
     val source = library.source
     val catalog = source?.tracks.orEmpty()
     val focus = LocalFocusManager.current
@@ -54,8 +55,8 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
     var descending by rememberSaveable { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
     val scroll = rememberLazyListState()
-    val results = remember(source, style, query, filters, library.stars, order, descending) {
-        browse(catalog, style, query, filters, library.stars, order, descending)
+    val results = remember(source, style, query, filters, library.stars, order, descending, local) {
+        browse(catalog, style, query, filters, library.stars, order, descending, local)
     }
     fun resetScroll() { scroll.requestScrollToItem(0) }
     fun clear() {
@@ -137,7 +138,7 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
             contentPadding = PaddingValues(bottom = 18.dp)) {
             items(results, key = { it.song.id }) { match ->
                 val song = match.song
-                SongCard(song, match.hits, game, store, song.id in library.stars, { library.favorite(song.id) }) {
+                SongCard(song, match.hits, game, store, local, song.id in library.stars, { library.favorite(song.id) }) {
                     focus.clearFocus()
                     library.open(song, it)
                 }
@@ -148,8 +149,8 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
         ModalBottomSheet(onDismissRequest = { filtering = false }, sheetState = rememberModalBottomSheetState(true),
             containerColor = CardSurface) {
             var draft by remember { mutableStateOf(filters) }
-            val count = remember(draft, style, source, query) {
-                browse(catalog, style, query, draft, library.stars, order, descending).size
+            val count = remember(draft, style, source, query, local) {
+                browse(catalog, style, query, draft, library.stars, order, descending, local).size
             }
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${game.title}  ·  筛选", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -182,7 +183,7 @@ internal fun StylePicker(modes: List<Style>, selected: Style, onSelect: (Style) 
 }
 
 @Composable
-private fun SongCard(song: Track, hits: List<Sheet>, game: Game, store: LibraryStore, favorite: Boolean,
+private fun SongCard(song: Track, hits: List<Sheet>, game: Game, store: LibraryStore, local: MusicAvailability, favorite: Boolean,
                      toggle: () -> Unit, open: (Sheet) -> Unit) {
     val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
     Surface(shape = MaterialTheme.shapes.medium, color = CardSurface, border = BorderStroke(1.dp, Outline)) {
@@ -199,7 +200,12 @@ private fun SongCard(song: Track, hits: List<Sheet>, game: Game, store: LibraryS
                         else -> ""
                     }
                     val tempo = if (song.bpm.isBlank()) "" else "  ·  ${song.bpm} BPM"
-                    val audio = if (hits.any { it.audio }) "  ♫" else ""
+                    val source = MusicIndex.lookup(game, song.id)?.badge ?: when {
+                        hits.any { it.allParts } -> "合奏"
+                        hits.any { it.audio } -> "分轨"
+                        else -> null
+                    }
+                    val audio = local.badge(song.id, source)?.let { "  ♫ $it" }.orEmpty()
                     AutoScrollingText(song.version + badge + tempo + audio, color = game.accent, fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold, lineHeight = 15.sp)
                     AutoScrollingText(song.title, style = MaterialTheme.typography.titleMedium, color = Ink)
@@ -263,10 +269,14 @@ private fun FilterBody(game: Game, catalog: List<Track>, f: Filters, modifier: M
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Group("曲目") {
             Chip("已收藏", f.favorites) { change(f.copy(favorites = !f.favorites)) }
-            if (game == Game.GTDR) Chip("有在线音乐", f.audio) { change(f.copy(audio = !f.audio)) }
             if (game != Game.SDVX) {
                 val tags = if (game == Game.DDR) listOf("稼动中", "删除曲") else listOf("通常曲", "长曲")
                 tags.forEach { tag -> Chip(tag, f.tag == tag) { change(f.copy(tag = if (tag == f.tag) "" else tag)) } }
+            }
+        }
+        Group("音乐") {
+            MusicFilter.entries.forEach { option ->
+                Chip(option.label, f.music == option) { change(f.copy(music = option)) }
             }
         }
         Group("难度") {

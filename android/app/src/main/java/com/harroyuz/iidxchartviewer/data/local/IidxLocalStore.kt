@@ -420,7 +420,7 @@ class IidxLocalStore(context: Context) {
         ?: (1..7).toList()
 
     fun loadChartData(chart: IidxChart): TextageChartData? = runCatching {
-        val json = JSONObject(chartCacheFile(chart.id).readText())
+        val json = JSONObject(AtomicFile(chartCacheFile(chart.id)).openRead().bufferedReader().use { it.readText() })
         if (json.optInt("parser_version", 0) != CHART_CACHE_VERSION) return@runCatching null
         val array = json.optJSONArray("notes") ?: JSONArray()
         val notes = buildList {
@@ -491,7 +491,18 @@ class IidxLocalStore(context: Context) {
             })
             put("parser_message", data.parserMessage ?: JSONObject.NULL)
         }
-        chartCacheFile(data.chart.id).writeText(json.toString())
+        val dest = AtomicFile(chartCacheFile(data.chart.id))
+        try {
+            val output = dest.startWrite()
+            try {
+                output.write(json.toString().toByteArray())
+                dest.finishWrite(output)
+            } catch (e: java.io.IOException) {
+                dest.failWrite(output)
+            }
+        } catch (_: java.io.IOException) {
+            // Continue with the parsed chart when the device runs out of space.
+        }
     }
 
     fun clearChartCache() {
