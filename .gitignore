@@ -1,0 +1,18 @@
+# Android/Gradle local state and generated artifacts
+android/.gradle/
+android/.kotlin/
+android/**/build/
+android/local.properties
+android/signing
+.idea/
+*.iml
+
+# Local OS/editor files
+.DS_Store
+.codex/
+
+*.apk
+*.aab
+*.jks
+*.keystore
+artifacts/
