@@ -1,0 +1,9 @@
+{
+  "game": "SDVX",
+  "player_radar": [16425, 10500, 13345, 14850, 12900, 10825],
+  "scores": [
+    {"song_id": 1910, "difficulty": "MXM", "score": 9900000, "grade": "S", "clear": "UC"},
+    {"song_id": 1910, "difficulty": "EXH", "score": 9850000, "grade": "AAA+", "clear": "HARD"},
+    {"song_id": 1910, "difficulty": "ADV", "score": 10000000, "grade": "S", "clear": "PUC"}
+  ]
+}

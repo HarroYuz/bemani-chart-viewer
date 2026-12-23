@@ -64,8 +64,12 @@ internal fun Root(iidx: AppViewModel, model: LibraryModel) {
             AudioFiles.updateFavorites(others, starred)
         }
     }
-    val destination = iidx.destination
-    val game = if (destination == AppDestination.CATALOG) model.game else Game.IIDX
+    val game = model.game
+    val destination = game.destinationFor(iidx.destination)
+    val owner = iidx.appState.bjmUser?.id
+    LaunchedEffect(owner, iidx.localDataLoading) {
+        if (!iidx.localDataLoading) model.bindScores(owner)
+    }
     val library = model.libraries[game]
     val selected = library?.selection
     val detail = selected != null || iidx.selectedSong != null || iidx.selectedChart != null
@@ -74,20 +78,19 @@ internal fun Root(iidx: AppViewModel, model: LibraryModel) {
     MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(primary = game.accent)) {
         Scaffold(containerColor = Background, bottomBar = {
             if (!detail) NavigationBar(containerColor = CardSurface, tonalElevation = 0.dp) {
-                AppDestination.entries.forEach { tab ->
-                    val label = if (tab == AppDestination.HISTORY || tab == AppDestination.RADAR)
-                        "IIDX ${tab.label}" else tab.label
+                game.tabs().forEach { tab ->
+                    val label = game.navLabel(tab)
                     NavigationBarItem(selected = destination == tab, onClick = {
                         focus.clearFocus()
                         iidx.navigate(tab)
-                    }, icon = { Text(tab.glyph, fontSize = 22.sp) }, label = { Text(label, maxLines = 1) },
+                    }, icon = { NavIcon(tab) }, label = { Text(label, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = game.accent.copy(alpha = .13f),
                             selectedIconColor = game.accent, selectedTextColor = game.accent))
                 }
             }
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-                if (destination == AppDestination.CATALOG && !detail) {
+                if (!detail) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp)
                         .clip(RoundedCornerShape(16.dp)).background(Panel).padding(4.dp).selectableGroup()) {
                         Game.entries.forEach { tab ->
@@ -98,6 +101,7 @@ internal fun Root(iidx: AppViewModel, model: LibraryModel) {
                             Row(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp))
                                 .background(color).selectable(active, role = Role.Tab) {
                                     focus.clearFocus()
+                                    iidx.navigate(tab.destinationFor(destination))
                                     model.select(tab)
                                 }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                                 GameMark(tab, ink)
@@ -108,14 +112,30 @@ internal fun Root(iidx: AppViewModel, model: LibraryModel) {
                     }
                 }
                 Box(Modifier.weight(1f)) {
-                    state.SaveableStateProvider(game.name) {
-                        if (library == null) AppRoute(iidx)
-                        else {
-                            BackHandler { if (selected == null) iidx.requestExit() else library.close() }
+                    val sharedPage = library == null || destination == AppDestination.SETTINGS
+                    state.SaveableStateProvider(if (sharedPage) Game.IIDX.name else game.name) {
+                        if (library == null || destination == AppDestination.SETTINGS) {
+                            CompositionLocalProvider(LocalLibraries provides model) { AppRoute(iidx) }
+                        } else {
+                            BackHandler {
+                                when {
+                                    selected != null -> library.close()
+                                    destination != AppDestination.CATALOG -> iidx.navigate(AppDestination.CATALOG)
+                                    else -> iidx.requestExit()
+                                }
+                            }
                             LaunchedEffect(game) { library.refresh(force = false) }
                             val pages = rememberSaveableStateHolder()
-                            if (selected == null) pages.SaveableStateProvider("list") { Browser(library, model.store) }
-                            else PlayerPage(library, model.store, selected.first, selected.second)
+                            if (selected != null) PlayerPage(library, model.store, selected.first, selected.second)
+                            else pages.SaveableStateProvider(destination.name) {
+                                when (destination) {
+                                    AppDestination.CATALOG -> Browser(library, model.store)
+                                    AppDestination.HISTORY -> ScorePage(library, model.store, iidx)
+                                    AppDestination.BEST -> BestPage(library, model.store, iidx)
+                                    AppDestination.RADAR -> VoltexRadarPage(library, model.store, iidx)
+                                    AppDestination.SETTINGS -> Unit
+                                }
+                            }
                             iidx.message?.let { ToastCard(it, iidx::dismissMessage, Modifier.align(Alignment.BottomCenter)) }
                         }
                     }

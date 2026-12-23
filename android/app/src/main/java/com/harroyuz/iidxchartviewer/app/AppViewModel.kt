@@ -8,6 +8,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import com.harroyuz.iidxchartviewer.domain.model.BjmUser
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -278,9 +281,42 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
         message = error.message ?: "无法打开系统应用"
     }
 
-    fun onLoginCompleted() {
-        message = "BJM 登录完成"
-        syncBjmScoresAfterLogin()
+    fun onLoginCompleted(user: BjmUser, syncIidx: Boolean, onBound: () -> Unit) {
+        viewModelScope.launch {
+            // Serialize against startup and manual IIDX sync so neither can restore a previous owner.
+            snapshotFlow { !localDataLoading && syncTarget == null }.first { it }
+            startDataSync(DataSyncTarget.BJM_SCORES) {
+                syncStage = "保存 BJM 账号"
+                val previous = appState.bjmUser?.id ?: store.lastBjmScoreOwner()
+                if (previous != user.id) {
+                    val oldHistory = bjmHistory
+                    bjmHistory = withContext(Dispatchers.IO) {
+                        if (previous != null) store.saveBjmHistory(oldHistory, previous)
+                        store.setBjmScoresRevision(0L)
+                        store.loadBjmHistory(user.id)
+                    }
+                    bjmScoresLastSyncAt = 0L
+                    bjmIndex = bjmIndex.copy(scoresByKey = emptyMap(), scoresRevision = 0L, built = false)
+                    appState = appState.copy(bjmScores = emptyList(), bjmSyncedAt = null)
+                }
+                appState = appState.copy(bjmUser = user)
+                val state = appState
+                val index = bjmIndex
+                onBound()
+                withContext(Dispatchers.IO) {
+                    store.save(state)
+                    if (previous != user.id) store.saveBjmIndex(index)
+                }
+                message = "BJM 登录完成"
+                if (syncIidx) {
+                    syncStage = "正在同步 IIDX 成绩表"
+                    val count = syncBjmScoresData()
+                    syncStage = "正在构建索引"
+                    rebuildFullBjmIndex()
+                    message = "已同步 $count 条 IIDX 成绩"
+                }
+            }
+        }
     }
 
     internal fun openBjmLogin() {
@@ -393,16 +429,6 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
                 syncTarget = null
                 syncProgress = null
             }
-        }
-    }
-
-    private fun syncBjmScoresAfterLogin() {
-        startDataSync(DataSyncTarget.BJM_SCORES) {
-            syncStage = "正在同步 BJM 成绩表"
-            val count = syncBjmScoresData()
-            syncStage = "正在构建索引"
-            rebuildFullBjmIndex()
-            message = "已同步 $count 条 BJM 成绩"
         }
     }
 

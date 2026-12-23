@@ -4,6 +4,8 @@ import com.harroyuz.iidxchartviewer.data.remote.firenet.FireNetRepository
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import com.harroyuz.bemanichartviewer.data.AudioFiles
+import com.harroyuz.bemanichartviewer.data.Game
+import com.harroyuz.iidxchartviewer.domain.model.BjmUser
 import com.harroyuz.bemanichartviewer.player.RecentWave
 import android.net.Uri
 import android.os.Bundle
@@ -27,7 +29,14 @@ class MainActivity : ComponentActivity() {
     private val viewModel by lazy { ViewModelProvider(this)[AppViewModel::class.java] }
     private val library by lazy { ViewModelProvider(this)[LibraryModel::class.java] }
     private val loginLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK) viewModel.onLoginCompleted()
+        val data = result.data
+        val id = data?.getStringExtra("id")
+        if (result.resultCode == RESULT_OK && data != null && !id.isNullOrBlank()) {
+            val user = BjmUser(id, data.getStringExtra("name").orEmpty(), data.getStringExtra("email").orEmpty())
+            val model = library
+            val game = model.game
+            viewModel.onLoginCompleted(user, game == Game.IIDX) { model.bindScores(id, game) }
+        }
     }
 
     override fun onStart() {

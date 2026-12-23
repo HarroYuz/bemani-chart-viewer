@@ -72,7 +72,6 @@ internal class Transport(
     context: Context, val start: Double, val duration: Double, val choices: List<Music>,
     initialPosition: Double = start, val songKey: String, val title: String = "",
 ) {
-    val loop = Practice()
     private val prefs = context.getSharedPreferences("music-trim", 0)
     private val links = context.getSharedPreferences("music-sources", 0)
     private fun custom(url: String, backing: Boolean, adjustment: Int): Music.Link {
@@ -97,6 +96,23 @@ internal class Transport(
         private set
     private val attempted = mutableSetOf<Music>()
     private var manualChoice = false
+    private var interacted = false
+    private var cached: List<Music>? = null
+    val localOnly get() = cached != null
+
+    /** Never initiate a remote request or move the playhead on entering a chart. */
+    suspend fun enableCached() {
+        val preferred = music?.takeIf { links.getString("source-$songKey", null) == it.preferenceKey }
+        val custom = link
+        val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            cachedChoices(preferred, custom, choices, ::availableLocally)
+        }
+        if (interacted || enabled || previewing || candidates.isEmpty()) return
+        cached = candidates
+        changeCandidate(candidates.first())
+        enabled = true
+    }
+
     var showSources by mutableStateOf(false)
     var showTiming by mutableStateOf(false)
     var calibration by mutableIntStateOf(0)
@@ -108,6 +124,7 @@ internal class Transport(
     var confident by mutableStateOf(true)
         private set
     fun sourceDialog() {
+        interacted = true
         pause()
         showSources = true
     }
@@ -155,7 +172,7 @@ internal class Transport(
         select(link)
     }
     fun removeLink() {
-        if (music == link) select(choices.firstOrNull() ?: recording, prepare = false)
+        if (music is Music.Link) select(choices.firstOrNull() ?: recording, prepare = false)
         link?.url?.let(::dropLink)
         link = null
         links.edit {
@@ -166,6 +183,7 @@ internal class Transport(
         showSources = false
     }
     fun select(next: Music?, prepare: Boolean = true) {
+        interacted = true
         showSources = false
         if (music != next) {
             enabled = false
@@ -179,7 +197,7 @@ internal class Transport(
     }
     /** The first tap prefers any cached cut. Selecting a particular entry always tries that cut first. */
     suspend fun preferCached(cue: Music): Boolean {
-        if (!cue.isMix || manualChoice || attempted.isNotEmpty() || music != cue) return false
+        if (localOnly || !cue.isMix || manualChoice || attempted.isNotEmpty() || music != cue) return false
         val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             (listOf(cue) + choices).firstOrNull {
                 it.isMix && (RecentWave.has(it) || AudioFiles.buffered(it) || AudioFiles.url(it)?.let(AudioFiles.bgm::has) == true)
@@ -204,10 +222,12 @@ internal class Transport(
     }
 
     fun nextCandidate(cue: Music): Boolean {
-        if (!enabled || music != cue || !cue.isMix) return false
+        if (!enabled || music != cue || (!localOnly && !cue.isMix)) return false
         attempted.add(cue)
-        // Never auto-start a video, a user URL or a different kind of recording such as key sounds.
-        val next = choices.firstOrNull { it.isMix && it !in attempted } ?: return false
+        // An automatic retry stays offline. A manual retry may try another complete mix.
+        val next = if (localOnly) cached.orEmpty().firstOrNull { it !in attempted }
+            else choices.firstOrNull { it.isMix && it !in attempted }
+        if (next == null) return false
         changeCandidate(next)
         return true
     }
@@ -333,7 +353,7 @@ internal class Transport(
         calibration++
     }
 
-    /** IIDX previews speed/lane settings from the beginning without playing music or changing the loop. */
+    /** IIDX previews speed/lane settings from the beginning without playing music or changing the saved position. */
     fun preview(value: Boolean) {
         if (previewing == value) return
         pause()
@@ -350,6 +370,8 @@ internal class Transport(
     fun toggleMusic(delayMs: Int = trim, manual: Boolean = false) {
         val cue = music ?: return
         if (previewing) return
+        interacted = true
+        cached = null
         val resume = playing
         attempted.clear()
         manualChoice = manual
@@ -357,7 +379,7 @@ internal class Transport(
         failed = false
         enabled = !enabled
         if (!enabled) release()
-        else if (cue is Music.Excerpt && loop.region.a == null) seek(cue.entry(position, delayMs))
+        else if (cue is Music.Excerpt) seek(cue.entry(position, delayMs))
         playing = resume
     }
 
@@ -379,7 +401,7 @@ internal class Transport(
         p.setOnPreparedListener {
             if (it === player) {
                 ready = true
-                if (cue.isMix) links.edit { putString("source-$songKey", cue.preferenceKey) }
+                if (cue.isMix && !localOnly) links.edit { putString("source-$songKey", cue.preferenceKey) }
                 if (playing && !previewing && !requestFocus()) fail()
             }
         }
@@ -434,7 +456,7 @@ internal class Transport(
         if (ready) video?.seek(videoTarget())
     }
 
-    fun rewind(target: Double) {
+    private fun rewind(target: Double) {
         if (started) {
             runCatching { player?.pause() }
             video?.pause()
@@ -488,7 +510,6 @@ internal class Transport(
             // Let the audio clock drive the chart. Never integrate time spent buffering.
             else -> chartPosition(p.currentPosition, origin, delayMs)
         }
-        if (!previewing) loop.region.restartAt(next)?.let { rewind(it); return }
         position = next.coerceIn(start, duration)
         if (position >= duration) pause()
     }
@@ -519,6 +540,7 @@ internal fun rememberTransport(
             transport.release()
         }
     }
+    LaunchedEffect(transport) { transport.enableCached() }
     LaunchedEffect(transport, transport.enabled, music, transport.calibration) {
         if (transport.enabled && music != null && music !is Music.Video) {
             try {
@@ -526,7 +548,7 @@ internal fun rememberTransport(
                 AudioFiles.rememberTitle(songKey, title)
                 if (music is Music.Ensemble) AudioFiles.rememberTitle("GTDR-${music.id}", title)
                 val loaded = music.openAudio(songKey, transport.savedStart(), notes,
-                    remeasure = transport.remeasure == music) { transport.progress(music, it) }
+                    remeasure = transport.remeasure == music, localOnly = transport.localOnly) { transport.progress(music, it) }
                 transport.attach(music, loaded)
             } catch (e: CancellationException) {
                 // A decoder timeout should allow retry, leaving a chart must simply cancel the work.

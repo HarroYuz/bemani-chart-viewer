@@ -4,6 +4,9 @@ import com.harroyuz.iidxchartviewer.domain.model.BjmUser
 import com.harroyuz.iidxchartviewer.domain.model.BjmMusic
 import com.harroyuz.iidxchartviewer.domain.model.BjmScore
 import com.harroyuz.bemanichartviewer.BuildConfig
+import com.harroyuz.bemanichartviewer.data.Game
+import com.harroyuz.bemanichartviewer.score.BjmScores
+import com.harroyuz.bemanichartviewer.score.ScoreSnapshot
 
 import android.content.Context
 import android.webkit.WebSettings
@@ -129,11 +132,29 @@ class BjmClient(context: Context) {
         }
     }
 
-    private fun requestGrpc(path: String): ByteArray {
+    internal fun publicDatabase(game: Game) =
+        BjmScores.musicDatabase(game) { requestPublic("$musicDatabaseOrigin/mdb/$it") }.first
+
+    internal suspend fun fetchGameScores(
+        game: Game, owner: String, progress: (String) -> Unit,
+    ): ScoreSnapshot = withContext(Dispatchers.IO) {
+        progress("验证 BJM 账号")
+        fun checkAccount() = require(owner.isNotBlank() && authMe().id == owner) { "BJM 账号已变更，请重新登录" }
+        checkAccount()
+        val snapshot = BjmScores.fetch(game,
+            readAsset = { requestPublic("$musicDatabaseOrigin/mdb/$it") },
+            rpc = { method, payload -> requestGrpc("/api/WebUI/$method", payload) },
+            progress = progress,
+        )
+        checkAccount()
+        snapshot
+    }
+
+    private fun requestGrpc(path: String, payload: ByteArray = ByteArray(0)): ByteArray {
         val response = request(
             path = path,
             method = "POST",
-            body = ByteArray(0),
+            body = payload,
             contentType = "application/grpc-web+proto",
         )
         if (response.code == 401 || response.code == 403) {

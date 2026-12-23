@@ -25,6 +25,8 @@ internal class ProtoReader(private val bytes: ByteArray) {
         return start
     }
     fun bytes(): ByteArray { val size = varint(); val start = advance(size); return bytes.copyOfRange(start, offset) }
+    fun double(): Double = java.nio.ByteBuffer.wrap(bytes, advance(8), 8)
+        .order(java.nio.ByteOrder.LITTLE_ENDIAN).double
     fun string() = Parser.unescapeEntities(bytes().toString(Charsets.UTF_8), false)
     fun skip(wire: Int) { when (wire) { 0 -> varint(); 1 -> advance(8); 2 -> advance(varint()); 5 -> advance(4); else -> error("不支持 protobuf wire=$wire") } }
     fun fields(block: (Int, Int) -> Boolean) {

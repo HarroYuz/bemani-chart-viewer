@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.sp
 import com.harroyuz.bemanichartviewer.LibraryModel
 import com.harroyuz.bemanichartviewer.data.*
 import com.harroyuz.bemanichartviewer.data.Sequence
+import com.harroyuz.bemanichartviewer.score.key
 import com.harroyuz.bemanichartviewer.player.HighwayPlayer
 import com.harroyuz.ddrchartviewer.ui.AutoScrollingText
 import com.harroyuz.ddrchartviewer.ui.DancePlayer
@@ -23,8 +24,12 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song: Track, sheet: Sheet) {
     val game = library.type
+    val result = library.scores.board?.linked?.get(sheet.key(song.id))
+    var radar by remember(song, sheet) { mutableStateOf(false) }
+    if (radar) SheetRadarDialog(song, sheet) { radar = false }
     Column(Modifier.fillMaxSize()) {
         AppTopBar("谱面预览", library::close) {
+            if (sheet.radar.size == 6) TextButton({ radar = true }) { Text("谱面雷达") }
             val modes = game.modes.filter { style -> song.sheets.any { it.style == style } }
             if (modes.size > 1) StylePicker(modes, sheet.style) { style ->
                 val options = song.sheets.filter { it.style == style }
@@ -37,7 +42,9 @@ internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     AutoScrollingText(song.title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    AutoScrollingText(song.artist.ifBlank { song.version }, color = Muted, fontSize = 12.sp)
+                    val caption = result?.let { "${it.scoreText}  ·  ${it.rank}  ·  ${it.lamp}" }
+                        ?: song.artist.ifBlank { song.version }
+                    AutoScrollingText(caption, color = if (result == null) Muted else game.accent, fontSize = 12.sp)
                 }
                 FavoriteButton(song.id in library.stars, { library.favorite(song.id) })
             }
@@ -57,7 +64,12 @@ internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    problem = e.message ?: "谱面解析失败"
+                    problem = when (e) {
+                        is java.net.UnknownHostException, is java.net.ConnectException ->
+                            "本机没有可用的谱面缓存，请联网后重试。"
+                        is java.net.SocketTimeoutException -> "谱面下载超时，请稍后重试。"
+                        else -> e.message ?: "谱面解析失败"
+                    }
                 }
             }
             when (val chart = data) {

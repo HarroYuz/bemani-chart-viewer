@@ -1,7 +1,6 @@
 package com.harroyuz.iidxchartviewer.ui.player
 
 import androidx.activity.compose.BackHandler
-import com.harroyuz.bemanichartviewer.player.LoopButton
 import com.harroyuz.bemanichartviewer.player.MusicButton
 import com.harroyuz.bemanichartviewer.player.MusicStatus
 import com.harroyuz.bemanichartviewer.player.rememberTransport
@@ -219,7 +218,6 @@ internal fun ChartPlayer(
                         PlayerLiveStats(data, currentBeatState, totalMeasures)
                     }
                     if (!configExpanded) {
-                        LoopButton(t.loop, { t.position }, t::rewind)
                         MusicButton(t)
                     }
                     TextButton(

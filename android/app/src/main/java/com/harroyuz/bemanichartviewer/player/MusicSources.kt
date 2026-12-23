@@ -46,7 +46,7 @@ private fun SourceRow(t: Transport, source: Music) {
         is Music.Excerpt -> "BEMANI Fan Site · 自动定位试听片段"
         is Music.Link -> if (source.url.startsWith("content:")) "已选的本地文件" else "已保存的 HTTPS 直链"
     }
-    val selected = t.music == source
+    val selected = t.music == source || (source is Music.Link && t.music is Music.Link && t.localOnly)
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
         .background(if (selected) colors.primary.copy(alpha = .08f) else colors.surface)
@@ -60,7 +60,7 @@ private fun SourceRow(t: Transport, source: Music) {
                 Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
                 val local by produceState(false, source) {
                     if (source !is Music.Video) value = withContext(Dispatchers.IO) {
-                        AudioFiles.keys?.available(source) == true || AudioFiles.url(source)?.let(AudioFiles.bgm::has) == true
+                        availableLocally(source) || (selected && t.localOnly && t.music?.let(::availableLocally) == true)
                     }
                 }
                 val status = when {

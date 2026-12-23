@@ -181,8 +181,14 @@ internal fun ChartBrowserScreen(
     }
     val tabState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val fireNet = FireNetRepository.get(LocalContext.current)
-    var scoresSource by rememberSaveable { mutableStateOf(ScoreSource.BJM) }
-    var radarSource by rememberSaveable { mutableStateOf(ScoreSource.FIRENET) }
+    val bjmOwner = state.bjmUser?.id
+    val fireOwner = fireNet.username
+    var scoresSource by rememberSaveable(bjmOwner, fireOwner) {
+        mutableStateOf(if (bjmOwner == null && fireOwner != null) ScoreSource.FIRENET else ScoreSource.BJM)
+    }
+    var radarSource by rememberSaveable(bjmOwner, fireOwner) {
+        mutableStateOf(if (bjmOwner != null && fireOwner == null) ScoreSource.BJM else ScoreSource.FIRENET)
+    }
     var radarStyle by rememberSaveable { mutableIntStateOf(0) }
     BackHandler {
         when {
@@ -206,7 +212,7 @@ internal fun ChartBrowserScreen(
                         Spacer(Modifier.width(6.dp))
                         PlayStyleButton(if (radarStyle == 0) "SP" else "DP") { radarStyle = 1 - radarStyle }
                     }
-                    AppDestination.SETTINGS -> Unit
+                    AppDestination.BEST, AppDestination.SETTINGS -> Unit
                 }
             }
             HomeSyncProgressBanner(stage = syncStage, fraction = syncProgress, overall = syncTarget == DataSyncTarget.FULL,

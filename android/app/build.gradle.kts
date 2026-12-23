@@ -24,8 +24,8 @@ android {
         applicationId = "com.harroyuz.bemanichartviewer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -125,5 +125,15 @@ tasks.register<JavaExec>("auditMusic") {
     doFirst {
         classpath = tasks.named<Test>("testDebugUnitTest").get().classpath
         args(providers.gradleProperty("musicFixtures").get())
+    }
+}
+
+// Exercise every public score slot without using a player account.
+tasks.register<JavaExec>("auditScores") {
+    dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
+    mainClass.set("com.harroyuz.bemanichartviewer.ScoreAudit")
+    doFirst {
+        classpath = tasks.named<Test>("testDebugUnitTest").get().classpath
+        args(providers.gradleProperty("fixtures").get())
     }
 }

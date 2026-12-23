@@ -1,3 +1,39 @@
+# 0.4.0 验证记录
+
+2026-12-23 使用 Android 36.1 只读模拟器。测试成绩为合成数据，曲库与谱面为公开数据。没有使用真实账号请求个人成绩，也没有测量手机扬声器或蓝牙延迟。
+
+## 安装和签名
+
+- Debug 和 Release 各运行 271 项 JVM 测试，失败、错误、跳过均为 0。6 项设备测试通过。两套 Lint 报告均为 0 个错误、38 个警告、8 个提示。
+- 应用 ID 为 `com.harroyuz.bemanichartviewer`，versionCode 为 4，最低 API 26。R8 Release 与 0.3.0 的签名证书 SHA-256 均为 `67bfbd21be50fe1846837eaf7f3f35390dac252df9a7d6d31b9cd9eaf766e67f`，证书名称为 Android Debug。
+- [GitHub 草稿](https://github.com/HarroYuz/bemani-chart-viewer/releases/tag/untagged-a12f431240973d9c7fcb)中的 `bemani-chart-viewer-v0.4.0.apk` 为 2,679,408 字节，SHA-256 为 `692d6b77dcadf00f10d064ef94196ce8320ecd7a72a73c581f0863f3ac1b3ad9`。回下载后 `cmp` 一致，`apksigner verify` 通过。另一个只读实例直接从 0.3.0 覆盖安装该附件，版本从 3 变为 4，应用编号与首次安装时间保持不变，可冷启动。
+- 核对 APK 压缩包完整性、文件名和常用媒体文件头。未发现歌曲、视频或私钥。音乐 TSV 和 Flare 计分表与源文件逐字节一致。
+
+## 成绩与导航
+
+- 用系统文件选择器导入[三份本地样例](examples)。DDR SP 为 1,944，DP 为 744，失败谱面未入选。GTDR 选中 GF 后 DAY DREAM 仅计贝斯 189.62。SDVX 同曲三个难度合计 1.096 VF。检查了个人雷达、谱面雷达、按维度切换、只看已玩、Best 与缓存组合筛选、成绩跳转和长按详情。
+- 在曲库、成绩、排行、雷达和设置间切换游戏。IIDX 保留雷达，DDR 提供 Flare，GTDR 提供 Best 50，SDVX 同时显示 Best 50 和雷达。设置固定最右。重新安装同签名 Release 后，三款游戏的本地成绩、模式与缓存均可读回。
+- 在回下载的 Release 中导入 BJM 格式的合成 JSON，实时读取公开 MDX、M32、HOT、KFC 数据。DDR 识别 m_code 38572 的 SP EXP 与 DP DIF。首次同步完成前显示未关联，3icecream 加载完 1,553 首曲目后自动关联，SP 单张得分 1,040。GTDR 的 Shower of Love 计入 HOT 146.00，DAY DREAM 计入 OTHER 189.62，GF 合计 335.62。SDVX 的 VOLAQUAS MXM 和 EXH 合计 0.773 VF，2,386 首曲库加载完成后自动关联两张谱面。
+- JVM 测试构造二进制 gRPC-Web 帧，覆盖三款成绩接口、SDVX 资料、版本选择、空响应、截断、异常状态、个人雷达缺失、账号隔离和非法文件。实际账号的权限与返回内容仍需登录后验证。
+
+### 公开曲库关联
+
+按 BJM 曲目表中有等级的谱面槽位生成测试成绩，调用应用的实际解析、计分和关联代码。下表是谱面关联数量，不代表有相同数量的账号成绩或已成功加载其音符。
+
+| 游戏 | BJM 有等级谱面 | 谱面站收录 | 确认关联 | 备注 |
+| --- | ---: | ---: | ---: | --- |
+| DDR | 11,316 | 11,702 | 11,304 | 统一引号与零宽空格后按整数等级校验，歧义项保留成绩 |
+| GTDR | 19,809 | 17,339 | 17,269 | BJM 含删除曲和 CLASSIC 等，23 张关联谱面等级有差异，BJM 同步按 BJM 计算 |
+| SDVX | 8,673 | 8,911 | 8,665 | 按 ID 与难度匹配，等级一致，52 张谱面的题名字形或编码不同 |
+
+复查时将 3icecream 的 `dance.js`、GDData 的 `gtdr.json`、每行一页的 `voltex.jsonl` 和 `MDX_mdb_3.bin`、`M32_mdb_11.bin`、`M32_hot_11.bin`、`KFC_mdb_7.bin` 置于同一个目录。运行 `./gradlew -p android :app:auditScores -Pfixtures=/绝对路径`。不需要个人登录信息。
+
+## 播放和离线
+
+- 在模拟器加载 Textage 的 #CMFLG SP ANOTHER 12 和 GTDR 的 DAY DREAM 贝斯分轨。飞行模式冷启动后，IIDX 可读取 1,748 个音符，GTDR 在进入贝斯 MAS 时自动启用分轨，明确标注无 BGM。
+- 用 Android 文件选择器导入合成的 WAV。移走原文件、强制停止应用后，SDVX VOLAQUAS MXM 仍在离线进入时显示音乐已开启，等待手动播放，播放后进度推进。DDR VOLAQUAS DP 可按成绩跳转并离线读谱。
+- 设备测试检查 WAV 和 Ogg 经过媒体探测后仍能逐字节读回，GTDR 的独立 BGM 和三份 Opus 分轨同步合奏，缓存缺失时自动路径不会调用下载器，手动关闭后不会在同次进入时重新开启。视频导入仍仅留音轨。
+
 # 0.3.0 验证记录
 
 2026-12-14 在两台 Android 36.1 模拟器上抽查。未使用真实成绩账号，未实测手机扬声器或蓝牙耳机的输出延迟。

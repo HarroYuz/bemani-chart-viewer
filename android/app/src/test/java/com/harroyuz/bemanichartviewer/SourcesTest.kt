@@ -2,7 +2,6 @@ package com.harroyuz.bemanichartviewer
 
 import com.harroyuz.bemanichartviewer.data.*
 import com.harroyuz.bemanichartviewer.player.musicPosition
-import com.harroyuz.bemanichartviewer.player.Region
 import com.harroyuz.ddrchartviewer.data.remote.bjm.DdrMusicProto
 import com.harroyuz.ddrchartviewer.data.remote.icecream.IceCreamParser
 import org.json.JSONObject
@@ -11,18 +10,6 @@ import org.junit.Test
 import java.io.File
 
 class SourcesTest {
-    @Test fun loopsUseSecondsAndCanBeClearedOrRestarted() {
-        val first = Region().mark(1.8)
-        assertEquals(Region(.2), first.mark(.2))
-        assertNull(first.mark(1.9).b)
-        val loop = first.mark(4.0)
-        assertNull(loop.restartAt(3.99))
-        assertEquals(1.8, loop.restartAt(4.0)!!, .001)
-        assertEquals(1.8, loop.restartAt(4.1)!!, .001)
-        assertEquals(Region(), loop.mark(5.0))
-    }
-
-
     @Test fun bandCreditsUseTheCorrectInstrumentBlocks() {
         val song = Catalogs.band("""{"count":1,"songs":{"999999":{"title_name":"DAY DREAM","first_ver":[4,3],
             "charts":{"d":["mst"],"g":["mst"],"b":["mst"]},"audio":["d","g"],

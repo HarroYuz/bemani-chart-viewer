@@ -7,7 +7,7 @@ import java.nio.ByteOrder
 
 /**
  * Decodes a single pass of mono/stereo DSP ADPCM. Community tracks can contain a
- * loop point for continuous playback. Only the user's A–B loop should repeat.
+ * loop point for continuous playback. Chart playback stops at the end of the timeline.
  * Format reference: https://www.mkwiiki.org/wiki/BRSTM
  */
 internal object Brstm {

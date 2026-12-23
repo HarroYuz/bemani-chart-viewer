@@ -1,6 +1,8 @@
 package com.harroyuz.iidxchartviewer.ui.auth
 
 import android.os.Bundle
+import android.content.Intent
+import com.harroyuz.iidxchartviewer.domain.model.BjmUser
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -47,12 +49,12 @@ class BjmLoginActivity : ComponentActivity() {
             probeExecutor.execute {
                 val authenticated = runCatching {
                     if (!hasWebViewCookies()) null else bjmClient.probeAuthMe().user
-                }.getOrNull() != null
-                BjmAuthDiagnostics.event("login_poll authenticated=$authenticated")
+                }.getOrNull()
+                BjmAuthDiagnostics.event("login_poll authenticated=${authenticated != null}")
                 runOnUiThread {
                     probeInFlight = false
                     if (destroyed) return@runOnUiThread
-                    if (authenticated) completeLogin()
+                    if (authenticated != null) completeLogin(authenticated)
                     else if (!loginCompleted) handler.postDelayed(currentPoll, AUTH_PROBE_INTERVAL_MS)
                 }
             }
@@ -110,11 +112,11 @@ class BjmLoginActivity : ComponentActivity() {
             }
         }
         probeExecutor.execute {
-            val restored = runCatching { bjmClient.probeAuthMe().user != null }.getOrDefault(false)
-            BjmAuthDiagnostics.event("login_restore authenticated=$restored")
+            val restored = runCatching { bjmClient.probeAuthMe().user }.getOrNull()
+            BjmAuthDiagnostics.event("login_restore authenticated=${restored != null}")
             runOnUiThread {
                 if (destroyed || loginCompleted) return@runOnUiThread
-                if (restored) completeLogin() else webView.loadUrl("https://u.bjmania.com/login")
+                if (restored != null) completeLogin(restored) else webView.loadUrl("https://u.bjmania.com/login")
             }
         }
     }
@@ -133,7 +135,7 @@ class BjmLoginActivity : ComponentActivity() {
         if (::webView.isInitialized && webView.canGoBack()) webView.goBack() else finish()
     }
 
-    private fun completeLogin() {
+    private fun completeLogin(user: BjmUser) {
         if (loginCompleted) return
         loginCompleted = true
         handler.removeCallbacks(authPoll)
@@ -141,7 +143,11 @@ class BjmLoginActivity : ComponentActivity() {
         BjmAuthDiagnostics.event("login_completed flushed=true")
         BjmAuthDiagnostics.cookies("login_completed")
         // API calls rehydrate from this persistent CookieManager on their worker thread.
-        setResult(RESULT_OK)
+        setResult(RESULT_OK, Intent().apply {
+            putExtra("id", user.id)
+            putExtra("name", user.name)
+            putExtra("email", user.email)
+        })
         finish()
     }
 

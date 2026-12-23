@@ -181,6 +181,23 @@ class AudioDeviceTest {
         return ByteArray(wave.length).also { wave.read(0, it, 0, it.size) }
     }
 
+    @Test fun inspectingDocumentDoesNotConsumeTheBeginningOfTheAudio() = runBlocking {
+        val directory = checkNotNull(context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS))
+        for ((ext, bytes) in listOf(".wav" to backing(), ".ogg" to instrument())) {
+            val file = File.createTempFile("score-audio", ext, directory)
+            try {
+                file.writeBytes(bytes)
+                val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+                val copied = AudioImport.document(uri, {}, context.contentResolver)
+                assertArrayEquals(bytes, copied)
+                assertTrue(AudioImport.onlyAudio(copied))
+            } finally {
+                file.delete()
+            }
+        }
+        Unit
+    }
+
     @Test fun encryptedBackingAndThreeOpusPartsShareOneClock() = runBlocking {
         val root = File(context.cacheDir, "audio-instrumentation").apply { mkdirs() }
         val isolated = object : ContextWrapper(context) {
@@ -200,8 +217,31 @@ class AudioDeviceTest {
             val prefs = isolated.getSharedPreferences("audio-cache", 0)
             val restored = BgmCache(File(root, "bgm-cache-v1"), { AudioKey(prefs).value })
             assertArrayEquals(raw, restored.get(url))
-            val mix = Music.Link(url, true, 725, id, adjustmentMs = 500)
-                .openAudio(owner, null, { intArrayOf() }) {}
+            val cue = Music.Link(url, true, 725, id, adjustmentMs = 500)
+            val options = listOf(cue, Music.Ensemble(id, 725), Music.Instrument(id, Style.DRUM, 725))
+            val transport = Transport(isolated, 0.0, 120.0, options, 4.2, owner)
+            transport.enableCached()
+            assertTrue(transport.enabled && transport.localOnly)
+            assertFalse(transport.playing)
+            assertEquals(4.2, transport.position, .0001)
+            assertEquals(cue, transport.music)
+            transport.toggleMusic()
+            transport.enableCached()
+            assertFalse(transport.enabled)
+            val manual = Transport(isolated, 0.0, 120.0, options, songKey = owner)
+            manual.sourceDialog()
+            manual.enableCached()
+            assertFalse(manual.enabled)
+            var fetched = false
+            val miss = runCatching {
+                AudioFiles.read("https://example.invalid/missing", owner, localOnly = true, load = {
+                    fetched = true
+                    raw
+                }, valid = { true })
+            }
+            assertTrue(miss.isFailure)
+            assertFalse(fetched)
+            val mix = cue.openAudio(owner, null, { intArrayOf() }, localOnly = true) {}
             assertEquals(725, mix.originMs)
             fun average(ms: Int, channel: Int): Int {
                 val bytes = ByteArray(4800 * 4)

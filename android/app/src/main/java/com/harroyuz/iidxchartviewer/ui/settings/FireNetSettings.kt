@@ -22,7 +22,7 @@ import com.harroyuz.iidxchartviewer.data.remote.firenet.FireNetRepository
 internal fun FireNetSettings(repo: FireNetRepository) {
     var showLogin by remember { mutableStateOf(false) }
     val username = repo.username
-    SettingsActionRow("Firenet 账号", subtitle = username ?: "未登录",
+    SettingsActionRow("Firenet · 仅 IIDX", subtitle = username ?: "未登录",
         actionLabel = if (username == null) "登录" else "登出", enabled = !repo.busy) {
         if (username == null) showLogin = true else repo.signOut()
     }

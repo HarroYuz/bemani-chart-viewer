@@ -133,11 +133,12 @@ internal object AudioFiles {
         else -> false
     }
 
-    suspend fun instrument(id: String, style: Style): ByteArray = withContext(Dispatchers.IO) {
+    suspend fun instrument(id: String, style: Style, localOnly: Boolean = false): ByteArray = withContext(Dispatchers.IO) {
         require(id.matches(Regex("[0-9]{4,6}")) && style in Game.GTDR.modes)
         val uri = partUrl(id, style)
         lock(uri).withLock {
             keys?.get(id, style)?.let { return@withLock it }
+            check(!localOnly) { "分轨缓存不可用" }
             val bytes = download(uri, MAX, {})
             require(KeyCache.isOpus(bytes))
             keys?.put(id, style, bytes)
@@ -145,15 +146,15 @@ internal object AudioFiles {
         }
     }
 
-    suspend fun excerpt(clip: Music.Excerpt, owner: String): ByteArray {
+    suspend fun excerpt(clip: Music.Excerpt, owner: String, localOnly: Boolean = false): ByteArray {
         require(clip.file.matches(Regex("[a-z0-9_]+")))
-        return read(excerptUrl(clip.file), owner = owner, maxBytes = 2_000_000) { it.decodeToString(0, 3) == "ID3" || it[0] == (-1).toByte() }
+        return read(excerptUrl(clip.file), owner = owner, maxBytes = 2_000_000, localOnly = localOnly) { it.decodeToString(0, 3) == "ID3" || it[0] == (-1).toByte() }
     }
 
     suspend fun read(
         url: String, owner: String, maxBytes: Int = MAX,
         progress: (Int) -> Unit = {}, load: (suspend () -> ByteArray)? = null,
-        beforeStore: (ByteArray) -> Unit = {}, valid: (ByteArray) -> Boolean,
+        localOnly: Boolean = false, beforeStore: (ByteArray) -> Unit = {}, valid: (ByteArray) -> Boolean,
     ): ByteArray = withContext(Dispatchers.IO) {
         require((musicUrl(url) != null || (load != null && url.startsWith("content://"))) && maxBytes in 1024..MAX)
         lock(url).withLock {
@@ -165,6 +166,7 @@ internal object AudioFiles {
                 }
                 bgm.forget(url)
             }
+            check(!localOnly) { "本地音频不可用" }
             val bytes = load?.invoke() ?: download(url, maxBytes, progress)
             require(bytes.size in 1024..maxBytes && valid(bytes))
             beforeStore(bytes)
@@ -176,9 +178,9 @@ internal object AudioFiles {
 
     /** Use the public item URL for the cache key, so a warm start never requests the HTML. */
     suspend fun community(
-        cue: Music.CommunityTrack, owner: String, progress: (Int) -> Unit, checkTrack: (ByteArray) -> Unit,
+        cue: Music.CommunityTrack, owner: String, progress: (Int) -> Unit, localOnly: Boolean = false, checkTrack: (ByteArray) -> Unit,
     ) =
-        read(cue.url, owner, progress = progress, load = {
+        read(cue.url, owner, progress = progress, localOnly = localOnly, load = {
             val page = download(cue.url, 600_000, {}, page = true)
             val track = Community.offer(cue.number, page.decodeToString())
             if (track.zip && track.name.endsWith(".mp3", true)) {

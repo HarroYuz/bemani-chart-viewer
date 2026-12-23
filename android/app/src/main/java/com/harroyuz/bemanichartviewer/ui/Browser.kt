@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.harroyuz.bemanichartviewer.LibraryModel
 import com.harroyuz.bemanichartviewer.data.*
+import com.harroyuz.bemanichartviewer.score.*
 import com.harroyuz.ddrchartviewer.ui.AutoScrollingText
 import com.harroyuz.ddrchartviewer.ui.Jacket
 import com.harroyuz.iidxchartviewer.ui.components.FavoriteButton
@@ -46,6 +47,7 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
     val style = library.style
     val local = rememberLocalMusic(game, style)
     val source = library.source
+    val board = library.scores.board
     val catalog = source?.tracks.orEmpty()
     val focus = LocalFocusManager.current
     var query by rememberSaveable { mutableStateOf("") }
@@ -55,8 +57,8 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
     var descending by rememberSaveable { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
     val scroll = rememberLazyListState()
-    val results = remember(source, style, query, filters, library.stars, order, descending, local) {
-        browse(catalog, style, query, filters, library.stars, order, descending, local)
+    val results = remember(source, style, query, filters, library.stars, order, descending, local, board) {
+        browse(catalog, style, query, filters, library.stars, order, descending, local, board)
     }
     fun resetScroll() { scroll.requestScrollToItem(0) }
     fun clear() {
@@ -138,7 +140,7 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
             contentPadding = PaddingValues(bottom = 18.dp)) {
             items(results, key = { it.song.id }) { match ->
                 val song = match.song
-                SongCard(song, match.hits, game, store, local, song.id in library.stars, { library.favorite(song.id) }) {
+                SongCard(song, match.hits, game, store, local, board, song.id in library.stars, { library.favorite(song.id) }) {
                     focus.clearFocus()
                     library.open(song, it)
                 }
@@ -149,14 +151,14 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
         ModalBottomSheet(onDismissRequest = { filtering = false }, sheetState = rememberModalBottomSheetState(true),
             containerColor = CardSurface) {
             var draft by remember { mutableStateOf(filters) }
-            val count = remember(draft, style, source, query, local) {
-                browse(catalog, style, query, draft, library.stars, order, descending, local).size
+            val count = remember(draft, style, source, query, local, board) {
+                browse(catalog, style, query, draft, library.stars, order, descending, local, board).size
             }
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${game.title}  ·  筛选", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 TextButton({ draft = Filters() }) { Text("重置") }
             }
-            FilterBody(game, catalog, draft, Modifier.weight(1f, fill = false)) { draft = it }
+            FilterBody(game, catalog, draft, board != null, Modifier.weight(1f, fill = false)) { draft = it }
             Button({
                 filters = draft
                 filtering = false
@@ -183,7 +185,7 @@ internal fun StylePicker(modes: List<Style>, selected: Style, onSelect: (Style) 
 }
 
 @Composable
-private fun SongCard(song: Track, hits: List<Sheet>, game: Game, store: LibraryStore, local: MusicAvailability, favorite: Boolean,
+private fun SongCard(song: Track, hits: List<Sheet>, game: Game, store: LibraryStore, local: MusicAvailability, board: ScoreBoard?, favorite: Boolean,
                      toggle: () -> Unit, open: (Sheet) -> Unit) {
     val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
     Surface(shape = MaterialTheme.shapes.medium, color = CardSurface, border = BorderStroke(1.dp, Outline)) {
@@ -214,7 +216,9 @@ private fun SongCard(song: Track, hits: List<Sheet>, game: Game, store: LibraryS
                 FavoriteButton(favorite, toggle)
             }
             Spacer(Modifier.height(9.dp))
-            Grades(hits, null, open)
+            Grades(hits, null, scores = board?.let { scores ->
+                hits.associateWith { scores.linked[it.key(song.id)] }.takeIf { map -> map.values.any { it != null } }
+            }, open = open)
         }
     }
 }
@@ -231,7 +235,7 @@ internal fun tint(sheet: Sheet): Color = when (sheet.label) {
 }
 
 @Composable
-internal fun Grades(sheets: List<Sheet>, selected: Sheet?, open: (Sheet) -> Unit) {
+internal fun Grades(sheets: List<Sheet>, selected: Sheet?, scores: Map<Sheet, ResultRow?>? = null, open: (Sheet) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         sheets.forEach { sheet ->
             val active = selected == sheet
@@ -244,6 +248,17 @@ internal fun Grades(sheets: List<Sheet>, selected: Sheet?, open: (Sheet) -> Unit
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     AutoScrollingText(sheet.caption, color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 21.sp)
                     Text(sheet.label, color = ink, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, lineHeight = 13.sp)
+                    if (scores != null) {
+                        val result = scores[sheet]
+                        val badge = result?.let { row -> when {
+                            row.auto -> "AUTO"
+                            row.game == Game.GTDR -> row.scoreText
+                            row.combo -> row.rank + " " + row.lamp
+                            else -> row.rank
+                        } } ?: "—"
+                        Text(badge, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, lineHeight = 14.sp,
+                            color = if (result?.passed == true) ink else Muted, maxLines = 1)
+                    }
                 }
             }
         }
@@ -253,7 +268,7 @@ internal fun Grades(sheets: List<Sheet>, selected: Sheet?, open: (Sheet) -> Unit
 private fun <T> List<T>.toggle(item: T) = if (item in this) this - item else this + item
 
 @Composable
-private fun FilterBody(game: Game, catalog: List<Track>, f: Filters, modifier: Modifier, change: (Filters) -> Unit) {
+private fun FilterBody(game: Game, catalog: List<Track>, f: Filters, hasScores: Boolean, modifier: Modifier, change: (Filters) -> Unit) {
     val sheets = remember(catalog) { catalog.flatMap { it.sheets } }
     val levels = remember(sheets) { sheets.filter { it.level > 0 }.map { it.level / 100 }.distinct().sorted() }
     val versions = remember(catalog) { catalog.sortedByDescending { it.versionOrder }.map { it.version }.distinct() }
@@ -272,6 +287,11 @@ private fun FilterBody(game: Game, catalog: List<Track>, f: Filters, modifier: M
             if (game != Game.SDVX) {
                 val tags = if (game == Game.DDR) listOf("稼动中", "删除曲") else listOf("通常曲", "长曲")
                 tags.forEach { tag -> Chip(tag, f.tag == tag) { change(f.copy(tag = if (tag == f.tag) "" else tag)) } }
+            }
+        }
+        if (hasScores || f.play != PlayFilter.ALL) Group("成绩") {
+            PlayFilter.entries.forEach { option ->
+                Chip(option.label, option == f.play) { change(f.copy(play = option)) }
             }
         }
         Group("音乐") {

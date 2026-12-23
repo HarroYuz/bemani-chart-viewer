@@ -6,6 +6,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.system.Os
+import android.system.OsConstants
 import android.os.Build
 import androidx.core.net.toUri
 import com.harroyuz.bemanichartviewer.data.AudioFiles
@@ -30,12 +32,12 @@ import java.nio.ByteBuffer
 
 /** A user-supplied document or direct media resource, never a hosting site's watch page. */
 internal object AudioImport {
-    suspend fun open(cue: Music.Link, owner: String, progress: (Int) -> Unit): ByteArray {
+    suspend fun open(cue: Music.Link, owner: String, progress: (Int) -> Unit, localOnly: Boolean = false): ByteArray {
         val item = Community.itemNumber(cue.url)
         if (item != null) {
-            return AudioFiles.community(Music.CommunityTrack(item), owner, progress) { require(onlyAudio(it)) }
+            return AudioFiles.community(Music.CommunityTrack(item), owner, progress, localOnly) { require(onlyAudio(it)) }
         }
-        return AudioFiles.read(cue.url, owner, progress = progress, load = {
+        return AudioFiles.read(cue.url, owner, progress = progress, localOnly = localOnly, load = {
             if (cue.url.startsWith("content://")) document(cue.url.toUri(), progress)
             else remote(cue.url, progress)
         }, valid = ::onlyAudio)
@@ -57,14 +59,21 @@ internal object AudioImport {
         if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) / 1000L else null
     }
 
-    private suspend fun document(uri: Uri, progress: (Int) -> Unit): ByteArray {
+    internal suspend fun document(
+        uri: Uri, progress: (Int) -> Unit, resolver: android.content.ContentResolver = AudioFiles.resolver,
+    ): ByteArray {
         require(uri.scheme == "content" && !uri.authority.isNullOrEmpty())
-        val resolver = AudioFiles.resolver
         return inspect { media ->
             resolver.openAssetFileDescriptor(uri, "r")!!.use { file ->
                 media.setDataSource(file)
                 if (isSimpleAudio(media) && file.length <= MAX) {
-                    file.createInputStream().source().buffer().use { it.readSmall(file.length, progress) }
+                    // MediaExtractor can advance the shared descriptor while sniffing the tracks.
+                    // Reset before createInputStream applies any asset start offset.
+                    val length = file.length
+                    val rewound = runCatching { Os.lseek(file.fileDescriptor, 0, OsConstants.SEEK_SET) == 0L }
+                        .getOrDefault(false)
+                    val stream = if (rewound) file.createInputStream() else checkNotNull(resolver.openInputStream(uri))
+                    stream.source().buffer().use { it.readSmall(length, progress) }
                 } else extract(media, progress)
             }
         }

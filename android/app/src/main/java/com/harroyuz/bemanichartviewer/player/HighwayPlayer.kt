@@ -134,7 +134,6 @@ private fun Controls(t: Transport, score: Sequence, delay: Int) {
                     color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp)
                 Text("${stamp(position)} / ${stamp(score.duration)}", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
             }
-            LoopButton(t.loop, { t.position }, t::rewind)
             MusicButton(t, delay)
             NavKey("|‹", "上一小节") {
                 val index = if (beat <= score.bars[bar] + .001) (bar - 1).coerceAtLeast(0) else bar

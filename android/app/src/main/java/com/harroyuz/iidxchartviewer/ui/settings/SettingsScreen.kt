@@ -1,6 +1,7 @@
 package com.harroyuz.iidxchartviewer.ui.settings
 
 import com.harroyuz.iidxchartviewer.data.remote.firenet.FireNetRepository
+import com.harroyuz.bemanichartviewer.ui.LocalLibraries
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -118,11 +119,30 @@ internal fun UpdateSettingsScreen(
                 Switch(checked = visualEffectsDisabled, onCheckedChange = onVisualEffectsDisabledChange)
             }
             HorizontalDivider(color = Outline)
-            SettingsGroupTitle("IIDX 账号管理")
-            SettingsActionRow("BJM 账号", subtitle = bjmUser?.let { it.name.ifBlank { it.id } } ?: "未登录",
+            SettingsGroupTitle("账号管理")
+            SettingsActionRow("BJM · 四款游戏共用", subtitle = bjmUser?.let { it.name.ifBlank { it.id } } ?: "未登录",
                 actionLabel = if (bjmLoggedIn) "登出" else "登录", enabled = !syncing,
                 onClick = if (bjmLoggedIn) ({ confirmBjmLogout = true }) else onBjmLogin)
             FireNetSettings(repo)
+            LocalLibraries.current?.let { model ->
+                HorizontalDivider(color = Outline)
+                SettingsGroupTitle("BJM 成绩同步")
+                model.libraries.forEach { (game, library) ->
+                    val shelf = library.scores
+                    SettingsActionRow(
+                        title = game.title,
+                        subtitle = shelf.status ?: shelf.error,
+                        lastUpdatedAt = shelf.syncedAt,
+                        actionLabel = when {
+                            !bjmLoggedIn -> "需登录"
+                            shelf.status != null -> "同步中…"
+                            else -> "同步"
+                        },
+                        enabled = bjmLoggedIn && shelf.owner == bjmUser?.id && shelf.status == null,
+                        onClick = shelf::sync,
+                    )
+                }
+            }
             HorizontalDivider(color = Outline)
             SettingsActionRow(
                 title = "IIDX 全量数据同步",
@@ -226,7 +246,7 @@ internal fun SettingsActionRow(
             }
         }
         TextButton(onClick = onClick, enabled = enabled) {
-            Text(actionLabel, color = if (enabled) Purple else Muted)
+            Text(actionLabel, color = if (enabled) MaterialTheme.colorScheme.primary else Muted)
         }
         extraAction?.invoke()
     }

@@ -118,10 +118,10 @@ internal class WaveSource(private val wave: Wave) : MediaDataSource() {
 }
 
 /** Decode each part once, then feed a single seekable PCM stream to Android. */
-private suspend fun ensemble(id: String): Wave = withContext(Dispatchers.Default) {
+private suspend fun ensemble(id: String, localOnly: Boolean): Wave = withContext(Dispatchers.Default) {
     val mix = BandMix()
     val requests = listOf(Style.DRUM, Style.GUITAR, Style.BASS).map { style ->
-        async { AudioFiles.instrument(id, style) }
+        async { AudioFiles.instrument(id, style, localOnly) }
     }
     for (request in requests) {
         val bytes = request.await()
@@ -200,7 +200,8 @@ internal object RecentWave {
 internal data class ReadyAudio(val data: MediaDataSource, val originMs: Int, val confident: Boolean = true)
 
 internal suspend fun Music.openAudio(
-    owner: String, savedStart: Int?, notes: () -> IntArray, remeasure: Boolean = false, progress: (Int) -> Unit,
+    owner: String, savedStart: Int?, notes: () -> IntArray, remeasure: Boolean = false,
+    localOnly: Boolean = false, progress: (Int) -> Unit,
 ): ReadyAudio =
     withContext(Dispatchers.Default) {
         AudioFiles.url(this@openAudio)?.let { url ->
@@ -211,7 +212,7 @@ internal suspend fun Music.openAudio(
             is Music.CommunityTrack -> {
                 val reference by lazy(notes)
                 val preset = if (remeasure) null else CommunityTiming.start(cue.number, owner)
-                val bytes = AudioFiles.community(cue, owner, progress) { received ->
+                val bytes = AudioFiles.community(cue, owner, progress, localOnly) { received ->
                     // A different edit can share both title and artist. Check before committing a fresh file.
                     // MPEG headers can give unreliable VBR durations, so leave those to the PCM check below.
                     val length = AudioImport.duration(received)
@@ -230,15 +231,15 @@ internal suspend fun Music.openAudio(
                     ReadyAudio(WaveSource(wave), estimate.startMs, estimate.confident)
                 }
             }
-            is Music.Instrument -> ReadyAudio(AudioBuffer(AudioFiles.instrument(cue.id, cue.style)), cue.startMs)
-            is Music.Excerpt -> ReadyAudio(AudioBuffer(AudioFiles.excerpt(cue, owner)), cue.startMs)
+            is Music.Instrument -> ReadyAudio(AudioBuffer(AudioFiles.instrument(cue.id, cue.style, localOnly)), cue.startMs)
+            is Music.Excerpt -> ReadyAudio(AudioBuffer(AudioFiles.excerpt(cue, owner, localOnly)), cue.startMs)
             is Music.Ensemble -> {
-                val wave = RecentWave.get("keys-${cue.id}") { ensemble(cue.id) }
+                val wave = RecentWave.get("keys-${cue.id}") { ensemble(cue.id, localOnly) }
                 ReadyAudio(WaveSource(wave), cue.startMs)
             }
             is Music.Recording -> {
                 val wave = RecentWave.get(cue.url) {
-                    val bytes = AudioFiles.read(cue.url, owner, progress = progress) { it.decodeToString(0, 4) == "RSTM" }
+                    val bytes = AudioFiles.read(cue.url, owner, progress = progress, localOnly = localOnly) { it.decodeToString(0, 4) == "RSTM" }
                     decodeCached(cue.url) {
                         Brstm.decode(bytes).also {
                             require(abs(it.frames.toDouble() / it.rate - cue.seconds) < 2.0) { "录音时长已改变" }
@@ -251,13 +252,13 @@ internal suspend fun Music.openAudio(
             }
             is Music.Link -> {
                 RecentWave.clear()
-                val bytes = AudioImport.open(cue, owner, progress)
+                val bytes = AudioImport.open(cue, owner, progress, localOnly)
                 progress(100)
                 if (cue.backing) {
                     val wave = decodeCached(cue.url) { asWave(bytes) }
                     val id = requireNotNull(cue.band)
-                    val keys = if (cue.instrument == null) ensemble(id)
-                        else asWave(AudioFiles.instrument(id, cue.instrument))
+                    val keys = if (cue.instrument == null) ensemble(id, localOnly)
+                        else asWave(AudioFiles.instrument(id, cue.instrument, localOnly))
                     ReadyAudio(WaveSource(overlay(keys, wave, cue.adjustmentMs)), cue.startMs)
                 } else if (savedStart != null) {
                     ReadyAudio(AudioBuffer(bytes), savedStart + cue.adjustmentMs)

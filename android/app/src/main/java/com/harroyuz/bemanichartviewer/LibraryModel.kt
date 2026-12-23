@@ -5,6 +5,8 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.harroyuz.bemanichartviewer.data.*
+import com.harroyuz.bemanichartviewer.score.ScoreShelf
+import com.harroyuz.iidxchartviewer.data.remote.bjm.BjmClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -14,7 +16,12 @@ internal class LibraryModel(application: Application) : AndroidViewModel(applica
     var game by mutableStateOf(Game.entries.find { it.name == prefs.getString("game", null) } ?: Game.IIDX)
         private set
 
+    private val client = BjmClient(application)
     val libraries = Game.entries.filterNot { it == Game.IIDX }.associateWith { Library(it) }
+    fun bindScores(owner: String?, requested: Game? = null) {
+        libraries.forEach { (game, library) -> library.scores.bind(owner, game == requested) }
+    }
+
     fun select(next: Game) {
         game = next
         prefs.edit().putString("game", game.name).apply()
@@ -27,6 +34,7 @@ internal class LibraryModel(application: Application) : AndroidViewModel(applica
             private set
         var source by mutableStateOf<Source?>(null)
             private set
+        val scores = ScoreShelf(type, getApplication(), viewModelScope, client) { source?.tracks.orEmpty() }
         var status by mutableStateOf<String?>(null)
             private set
         var error by mutableStateOf<String?>(null)
@@ -53,10 +61,14 @@ internal class LibraryModel(application: Application) : AndroidViewModel(applica
             error = null
             viewModelScope.launch {
                 try {
-                    if (source == null) source = store.local(type)
+                    if (source == null) {
+                        source = store.local(type)
+                        scores.rebuild()
+                    }
                     if (force || source?.fresh != true) {
                         status = "同步 ${type.source}…"
                         source = store.refresh(type) { stage -> viewModelScope.launch { status = stage } }
+                        scores.rebuild()
                     }
                 } catch (e: CancellationException) {
                     throw e

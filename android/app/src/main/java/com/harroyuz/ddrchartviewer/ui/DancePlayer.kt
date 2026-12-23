@@ -3,7 +3,6 @@ package com.harroyuz.ddrchartviewer.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
-import com.harroyuz.bemanichartviewer.player.LoopButton
 import com.harroyuz.bemanichartviewer.player.MusicButton
 import com.harroyuz.bemanichartviewer.player.MusicStatus
 import com.harroyuz.bemanichartviewer.player.rememberTransport
@@ -79,9 +78,8 @@ import kotlin.math.*
                     Text("谱面播放器", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     AutoScrollingText("BPM ${"%.1f".format(Locale.ROOT, timeline.bpmAt(position))} · 小节 ${(timeline.beatAt(position).coerceAtLeast(0.0) / 4).toInt() + 1}", color = Muted, fontSize = 11.sp)
                 }
-                LoopButton(t.loop, { position }, t::rewind)
                 MusicButton(t)
-                TextButton({ t.loop.clear(); t.seek(timeline.start) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(38.dp)) { AutoScrollingText("重置", fontSize = 11.sp) }
+                TextButton({ t.seek(timeline.start) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(38.dp)) { AutoScrollingText("重置", fontSize = 11.sp) }
                 TextButton({
                     val beat = timeline.beatAt(position)
                     val start = floor(beat / 4) * 4

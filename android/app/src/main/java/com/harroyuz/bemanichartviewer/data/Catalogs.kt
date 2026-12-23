@@ -18,9 +18,9 @@ internal object Catalogs {
     private val danceLabels = listOf("BEG", "BAS", "DIF", "EXP", "CHA")
 
     fun dance(source: String, credits: List<BjmMusic>): List<Track> {
-        val artists = credits.groupBy { normalize(it.title) }
+        val artists = credits.groupBy { danceTitle(it.title) }
         return IceCreamParser.catalog(source, 0).songs.map { song ->
-            val candidates = artists[normalize(song.title)].orEmpty()
+            val candidates = artists[danceTitle(song.title)].orEmpty()
             val levels = song.charts.associate { it.slot to it.level }
             val artist = candidates.singleOrNull() ?: candidates.singleOrNull { music ->
                 (0..8).all { music.level(it) == (levels[it] ?: 0) }
@@ -35,7 +35,7 @@ internal object Catalogs {
             }
             Track(song.id, song.title, artist?.artist.orEmpty(),
                 danceVersions.getOrElse(song.version) { "DDR ${song.version}" }, song.version,
-                sheets, tag = if (song.deleted) "删除曲" else "稼动中", jacket = "D${song.id}", aliases = song.aliases)
+                sheets, tag = if (song.deleted) "删除曲" else "稼动中", jacket = "D${song.id}", aliases = song.aliases, bjmId = artist?.id, bjmSeries = artist?.series)
         }
     }
 
@@ -90,14 +90,14 @@ internal object Catalogs {
     private val voltGrades = mapOf("novice" to "NOV", "advanced" to "ADV", "exhaust" to "EXH",
         "maximum" to "MXM", "ultimate" to "ULT", "infinite" to "INF")
     private val special = mapOf(2 to "INF", 3 to "GRV", 4 to "HVN", 5 to "VVD", 6 to "XCD", 7 to "NBL")
+    fun voltLabel(code: String, infVersion: Int) = if (code == "infinite") special[infVersion] ?: "INF" else voltGrades[code]
     val radar = listOf("notes", "peak", "tsumami", "tricky", "hand_trip", "one_hand")
 
     fun voltPage(rows: JSONArray): List<Track> = rows.mapRows { s ->
         val id = s.getInt("id").also { require(it > 0) }.toString()
         val sheets = s.getJSONArray("difficulty").mapRows sheet@{ d ->
             val code = d.getString("difstr")
-            val label = if (code == "infinite") special[s.optInt("inf_ver")] ?: "INF"
-                else voltGrades[code] ?: return@sheet null
+            val label = voltLabel(code, s.optInt("inf_ver")) ?: return@sheet null
             val level = (d.getDouble("difnum") * 100).roundToInt()
             if (level <= 0) return@sheet null
             val dimensions = d.optJSONObject("radar")
@@ -108,7 +108,8 @@ internal object Catalogs {
                 peak.ifEmpty { null }, d.optString("effected_by").ifBlank { null }).joinToString("  ·  ")
             val music = MusicIndex.lookup(Game.SDVX, id)
             Sheet(Style.VOLTEX, code, label, level, d.getString("difnum").removeSuffix(".0"),
-                audio = music != null, mixed = music.isMix, peak = peak, info = info)
+                audio = music != null, mixed = music.isMix, peak = peak, info = info,
+                radar = dimensions?.let { obj -> radar.map { obj.optInt(it).coerceAtLeast(0) } }.orEmpty())
         }.filterNotNull()
         val v = s.optInt("version")
         val bpm = listOf(s.optInt("bpm_min"), s.optInt("bpm_max")).distinct().filter { it > 0 }
