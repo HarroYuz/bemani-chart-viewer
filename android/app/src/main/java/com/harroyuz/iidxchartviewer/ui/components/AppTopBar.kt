@@ -20,6 +20,7 @@ import com.harroyuz.iidxchartviewer.ui.motion.keepSharedSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.harroyuz.bemanichartviewer.ui.fitLabel
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
@@ -47,7 +48,7 @@ internal fun AppTopBar(
                 drawLine(Ink, Offset(size.width * .2f, size.height * .5f), Offset(size.width * .5f, size.height * .8f), stroke, StrokeCap.Round)
             }
         }
-        Text(title, color = Ink, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        Text(title, color = Ink, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).fitLabel())
         actions()
     }
 }

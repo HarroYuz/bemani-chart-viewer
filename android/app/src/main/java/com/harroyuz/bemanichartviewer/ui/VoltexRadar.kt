@@ -125,8 +125,14 @@ internal fun VoltexRadarPage(library: LibraryModel.Library, store: LibraryStore,
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             AutoScrollingText(song.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-                            Text("${sheet.label} ${sheet.caption}" + score?.let { "   ·   ${it.rank}  ${it.lamp}" }.orEmpty(),
-                                color = tint(sheet), fontSize = 12.sp)
+                            Row(Modifier.fitLabel(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text("${sheet.label} ${sheet.caption}", color = tint(sheet), fontSize = 12.sp)
+                                if (score != null) {
+                                    RankBadge(score, 12.sp)
+                                    LampBadge(score, compact = true, size = 10.sp)
+                                }
+                            }
                         }
                         Text(sheet.radar[axis].toString(), fontSize = 17.sp, fontWeight = FontWeight.Bold,
                             color = colors[axis], modifier = Modifier.padding(start = 7.dp))

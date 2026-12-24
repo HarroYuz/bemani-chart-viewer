@@ -1,3 +1,25 @@
+# 0.4.1 验证记录
+
+2026-12-24 使用 Android 36.1 临时模拟器和合成成绩检查升级、展示和切换难度。没有使用真实 BJM 账号。
+
+## IIDX 成绩同步
+
+- 0.4.0 的 `GetIidxScores` 默认发出 0 字节的 POST。对照 [BJM 网页客户端](https://u.bjmania.com/chunk-P4PO7SUA.js)，它创建默认账号的空消息，在序列化后加上 [gRPC-Web](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-WEB.md) 的消息帧。0.4.1 与另三款游戏共用请求实现，IIDX 请求体为 `00 00 00 00 00`。
+- 用 OkHttp 拦截器核对实际请求方法、路径、请求头、长度和内容。验证 HTTP 400 只发一次，错误包含方法名且不暴露响应正文。HTTP 419 只刷新一次并重新发送同样的消息。拒绝非零 gRPC 状态、帧截断、空成绩及混有无效记录的响应。成绩消息中的业务字段 `status=1` 仍可正常解码。
+- 对真实站点做匿名检查，没有会话校验信息时收到 HTTP 419，携带匿名会话校验信息时两种请求都收到 HTTP 401。没有进入登录后的成绩处理阶段，无法断言用户遇到的 HTTP 400 只由请求帧引起。Firenet 未改动。
+
+## 视觉与数据回归
+
+- DDR 独立版的 16 个评级和 10 个 Flare 文件与源码逐字节一致。对压缩后的 Release APK 解码，26 个图标的尺寸与可见像素全部匹配。设备测试核对所有评级编号、Flare I 至 IX 及 EX 的资源，并验证 NORMAL、其他游戏均不出现 Flare 徽章。
+- 使用 0.4.0 导入的 6 张 DDR、7 张 GTDR、4 张 SDVX 合成成绩检查更新后的曲库、成绩、排行和预览。DDR SP 四张 VOLAQUAS 合计 3,416。GTDR 的鼓、吉他与贝斯分别显示达成率，DM 为 190.30，GF 为 335.62。SDVX 合计 1.237 VF，雷达的“只看已玩”显示四张谱面的评级和通关状态。GTDR 和 SDVX 使用 Compose 绘制的字标和色块。
+- 在 1080 × 2400 的屏幕上从有成绩的 DDR EXPERT 切换到没有成绩的 BEGINNER。默认 420 dpi、1 倍字号下两张谱面的轨道顶边均为第 843 像素，540 dpi、2 倍字号下均为第 1,406 像素，坐标从 0 开始。另检查了大字号下四款游戏名称、GTDR 模式选择、DDR 小数等级和 SDVX 曲库标题。
+
+## 构建与交付
+
+- Debug、Release 各通过 283 项 JVM 测试，跳过、失败与错误为 0。8 项 Android 设备测试通过。两套 Lint 报告均为 0 个错误、38 个警告、8 个提示。
+- [GitHub 草稿](https://github.com/HarroYuz/bemani-chart-viewer/releases/tag/untagged-dcd026553454f0b6af53) 仅包含 `bemani-chart-viewer-v0.4.1.apk`，2,870,300 字节，SHA-256 为 `75f9933432e1f79627874d1c395d037d8b5ab4fdadbcbc95decd9f7cee3b630b`。回下载后与本地 APK 逐字节一致，压缩包与签名验证通过。应用 ID 不变，versionCode 为 5。签名证书与 0.4.0 相同，SHA-256 为 `67bfbd21be50fe1846837eaf7f3f35390dac252df9a7d6d31b9cd9eaf766e67f`。
+- 在第二台空白模拟器安装 0.4.0。首次获取 DDR 曲库连接中断，重试后加载了 1,557 首曲目。通过文件选择器分别导入 DDR、GTDR、SDVX 成绩后开启飞行模式并关闭 Wi-Fi，直接用草稿中回下载的 APK 覆盖安装。应用编号与首次安装时间未变，冷启动成功。离线逐页检查了 DDR 的 4 张 SP 和 2 张 DP、GTDR 的 4 张鼓、2 张吉他和 1 张贝斯、SDVX 的 4 张谱面，共 17 张。升级前后 DDR SP 为 3,416、DP 为 744，GTDR GF 为 335.62，SDVX VF 为 1.237。
+
 # 0.4.0 验证记录
 
 2026-12-23 使用 Android 36.1 只读模拟器。测试成绩为合成数据，曲库与谱面为公开数据。没有使用真实账号请求个人成绩，也没有测量手机扬声器或蓝牙延迟。

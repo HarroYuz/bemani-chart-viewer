@@ -28,7 +28,7 @@ import java.util.Locale
 @Composable
 internal fun ScoreHeader(title: String, buttons: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+        Text(title, Modifier.weight(1f).fitLabel(), style = MaterialTheme.typography.titleLarge, maxLines = 1)
         buttons()
     }
 }
@@ -55,9 +55,14 @@ internal fun ScoreActions(library: LibraryModel.Library, iidx: AppViewModel) {
             Surface(onClick = { menu = true }, enabled = !busy && shelf.hasFile,
                 shape = MaterialTheme.shapes.small, color = androidx.compose.ui.graphics.Color.Transparent) {
                 Column(Modifier.padding(vertical = 5.dp, horizontal = 2.dp)) {
-                    Text(source + if (shelf.hasFile) " ▾" else "", fontWeight = FontWeight.SemiBold, color = Ink,
-                        fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(shelf.status ?: updated ?: "暂无成绩", fontSize = 11.sp, color = Muted, maxLines = 1)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val fixedLabel = shelf.origin == ScoreOrigin.FILE || user == null
+                        Text(source, Modifier.weight(1f, fill = false).then(if (fixedLabel) Modifier.fitLabel() else Modifier),
+                            fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 13.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        if (shelf.hasFile) Text(" ▾", fontSize = 13.sp, color = Ink)
+                    }
+                    Text(shelf.status ?: updated ?: "暂无成绩", Modifier.fitLabel(), fontSize = 11.sp, color = Muted, maxLines = 1)
                 }
             }
             DropdownMenu(menu, { menu = false }) {
@@ -66,13 +71,15 @@ internal fun ScoreActions(library: LibraryModel.Library, iidx: AppViewModel) {
                 }
             }
         }
-        TextButton({ importing = true }, enabled = !busy) { Text("导入文件") }
+        TextButton({ importing = true }, modifier = Modifier.widthIn(max = 84.dp), enabled = !busy) {
+            Text("导入文件", Modifier.fitLabel())
+        }
         FilledTonalButton(onClick = {
             if (user == null) iidx.openBjmLogin() else shelf.sync()
         }, enabled = !busy && !iidx.localDataLoading && (user == null || user.id == shelf.owner),
-            contentPadding = PaddingValues(horizontal = 14.dp),
+            modifier = Modifier.widthIn(max = 92.dp), contentPadding = PaddingValues(horizontal = 12.dp),
             colors = ButtonDefaults.filledTonalButtonColors(containerColor = game.accent.copy(.1f), contentColor = game.accent)) {
-            Text(if (user == null) "登录 BJM" else "同步 BJM")
+            Text(if (user == null) "登录 BJM" else "同步 BJM", Modifier.fitLabel())
         }
     }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -103,11 +110,17 @@ internal fun ScoreActions(library: LibraryModel.Library, iidx: AppViewModel) {
         val count = remember(snapshot) { snapshot.rows.distinctBy { it.key }.size }
         AlertDialog(onDismissRequest = shelf::dismissPreview, title = { Text("导入 $count 张谱面的成绩？") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     snapshot.rows.take(3).forEach { row ->
                         val part = if (game == Game.SDVX) "" else "${row.style.label} "
-                        Text("$part${row.chart.label}  ·  ${row.scoreText}  ·  ${row.chart.title}",
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("$part${row.chart.label}  ·  ${row.chart.title}", color = Ink,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(Modifier.fitLabel(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ScoreAndRank(row, 15.sp)
+                            LampBadge(row, compact = true)
+                            if (game == Game.DDR) FlareBadge(row)
+                        }
                     }
                     Text(if (shelf.hasFile) "将替换原有 ${game.title} 文件成绩，BJM 成绩不受影响。"
                         else "导入后可在成绩页切换文件和 BJM。", color = Muted)

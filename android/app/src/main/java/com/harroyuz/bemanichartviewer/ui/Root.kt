@@ -83,7 +83,7 @@ internal fun Root(iidx: AppViewModel, model: LibraryModel) {
                     NavigationBarItem(selected = destination == tab, onClick = {
                         focus.clearFocus()
                         iidx.navigate(tab)
-                    }, icon = { NavIcon(tab) }, label = { Text(label, maxLines = 1) },
+                    }, icon = { NavIcon(tab) }, label = { Text(label, Modifier.fitLabel(), maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = game.accent.copy(alpha = .13f),
                             selectedIconColor = game.accent, selectedTextColor = game.accent))
                 }
@@ -104,9 +104,12 @@ internal fun Root(iidx: AppViewModel, model: LibraryModel) {
                                     iidx.navigate(tab.destinationFor(destination))
                                     model.select(tab)
                                 }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                                GameMark(tab, ink)
-                                Spacer(Modifier.width(5.dp))
-                                Text(tab.title, color = ink, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                                Row(Modifier.padding(horizontal = 5.dp).fitLabel(),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    GameMark(tab, ink)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(tab.title, color = ink, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                                }
                             }
                         }
                     }

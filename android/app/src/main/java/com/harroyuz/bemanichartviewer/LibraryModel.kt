@@ -34,7 +34,8 @@ internal class LibraryModel(application: Application) : AndroidViewModel(applica
             private set
         var source by mutableStateOf<Source?>(null)
             private set
-        val scores = ScoreShelf(type, getApplication(), viewModelScope, client) { source?.tracks.orEmpty() }
+        val scores = ScoreShelf(type, getApplication(), viewModelScope, client,
+            loadingCatalog = { status != null }, tracks = { source?.tracks.orEmpty() })
         var status by mutableStateOf<String?>(null)
             private set
         var error by mutableStateOf<String?>(null)

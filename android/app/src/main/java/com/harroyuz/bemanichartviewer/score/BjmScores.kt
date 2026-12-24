@@ -12,6 +12,14 @@ internal object BjmScores {
         return byteArrayOf(0, 0, 0, 0, 2, 16, version.toByte())
     }
 
+    fun checkStatus(value: String?) {
+        val status = value?.trim()?.toIntOrNull() ?: error("BJM 响应缺少有效的 gRPC 状态")
+        check(status == 0) {
+            val hint = if (status == 7 || status == 16) "请重新登录" else "已保留本地成绩"
+            "BJM 成绩请求失败（gRPC $status），$hint"
+        }
+    }
+
     /** Decode unary binary gRPC-Web. A status trailer is not another score message. */
     fun message(body: ByteArray): ByteArray {
         val input = ByteBuffer.wrap(body)
@@ -30,8 +38,9 @@ internal object BjmScores {
                 128 -> {
                     val status = payload.decodeToString().lineSequence()
                         .firstOrNull { it.substringBefore(':').trim().equals("grpc-status", true) }
-                        ?.substringAfter(':')?.trim()?.toIntOrNull()
-                    require(status == 0 && !input.hasRemaining()) { "BJM 请求失败，请检查登录状态" }
+                        ?.substringAfter(':')
+                    checkStatus(status)
+                    require(!input.hasRemaining()) { "BJM 状态帧后仍有数据" }
                 }
                 else -> error("不支持的 BJM 响应格式")
             }

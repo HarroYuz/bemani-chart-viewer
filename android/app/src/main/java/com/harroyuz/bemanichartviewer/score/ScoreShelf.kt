@@ -6,6 +6,8 @@ import androidx.core.content.edit
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import com.harroyuz.bemanichartviewer.data.Game
 import com.harroyuz.bemanichartviewer.data.Track
 import com.harroyuz.iidxchartviewer.data.remote.bjm.BjmClient
@@ -18,7 +20,7 @@ internal enum class ScoreOrigin(val label: String) { BJM("BJM"), FILE("本地文
  * capture their owner, so a delayed response cannot become the current user's score list. */
 internal class ScoreShelf(
     private val game: Game, private val context: Context, private val scope: CoroutineScope,
-    private val client: BjmClient, private val tracks: () -> List<Track>,
+    private val client: BjmClient, private val loadingCatalog: () -> Boolean, private val tracks: () -> List<Track>,
 ) {
     private val prefs = context.getSharedPreferences("library", 0)
     private val files = ScoreFiles(File(context.filesDir, "scores"))
@@ -111,12 +113,21 @@ internal class ScoreShelf(
     }
 
     fun inspect(uri: Uri) {
-        val catalog = tracks()
         launch("检查成绩文件") {
-            preview = withContext(Dispatchers.IO) {
+            val input = withContext(Dispatchers.IO) {
                 val text = context.contentResolver.openInputStream(uri)?.use { it.readScoreText() }
                     ?: error("无法打开文件")
-                ScoreImport.parse(text, game, catalog, System.currentTimeMillis()) { client.publicDatabase(game) }
+                ScoreImport.read(text, game)
+            }
+            // A cold catalog can finish after the document picker. A native BJM file needs only its own MDB.
+            if (!input.bjm && tracks().isEmpty() && loadingCatalog()) {
+                status = "等待 ${game.title} 曲库"
+                snapshotFlow { tracks().isNotEmpty() || !loadingCatalog() }.first { it }
+                status = "匹配成绩"
+            }
+            val catalog = tracks()
+            preview = withContext(Dispatchers.IO) {
+                ScoreImport.resolve(input, catalog, System.currentTimeMillis()) { client.publicDatabase(game) }
             }
         }
     }

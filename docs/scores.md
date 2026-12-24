@@ -11,6 +11,21 @@
 
 网络失败、空成绩、格式错误或账号变更不会用无效数据覆盖原快照。同步 SDVX 时如果只有个人雷达请求失败，仍会更新成绩和 Best 50。文件名与登录凭据不会用于跨设备同步。
 
+## 成绩显示
+
+| 游戏 | 曲库和成绩 | 排行与预览 |
+| --- | --- | --- |
+| IIDX | 保留独立版的通关灯、BP、EX 分、DJ 等级和差值 | BJM 与 Firenet 仍可切换，历史与雷达沿用原有规则 |
+| DDR | 难度格从左到右显示 Flare、连击与评级。NORMAL 没有徽章。FC、GFC、PFC、MFC 分别用青蓝、绿、金黄和彩虹色 | 成绩卡显示 Skill、入选标记 IN TARGET 和来源提供的时间。大号数字是整数等级，小号小数为参考定数 |
+| GTDR | 分开显示鼓、吉他、贝斯的达成率、评级及通关状态。FC 和 EXC 在大卡片展开为 FULL COMBO 与 EXCELLENT | Best 50 卡片突出单曲 Skill 和 HOT / OTHER。AUTO 不计入 Skill |
+| SDVX | 分数旁是评级，独立色标区分 COMPLETE、HARD、MAXXIVE、UC、PUC 等。雷达排行同步显示已玩谱面的评级和通关标记 | Best 50 卡片保留单曲 VF。曲库小格中 COMP 与 MAXX 分别代表 COMPLETE 和 MAXXIVE COMPLETE |
+
+在已载入成绩的 DDR、GTDR 和 SDVX 中，切换谱面难度时会保留三行成绩空间。长按曲名或曲师可以复制。未记录的时间留空，未游玩的难度不显示虚构成绩。
+
+### IIDX 同步异常
+
+在设置里单独同步 IIDX 的 BJM 成绩表。失败时先看提示中的阶段。登录验证、曲目数据库和 `GetIidxScores` 分别对应会话、公开曲目表和个人成绩。会话过期会尝试刷新一次，若仍提示登录过期，请重新登录。HTTP 400 不会自动重试。同步遇到异常或空成绩时保留原账号的本地成绩。反馈问题时提供应用版本、错误阶段和状态码即可，无需提供 Cookie 或账号信息。
+
 ## 各游戏的计算方式
 
 | 游戏 | 入选规则 | 详情 |
@@ -46,7 +61,7 @@ UTF-8 CSV 第一行写列名，后面每行一条成绩。字段含逗号时用�
 | [GTDR CSV](examples/gtdr.csv) | BSC、ADV、EXT、MAS | E、D、C、B、A、S、SS | FAILED、CLEAR、FC、EXC |
 | [SDVX JSON](examples/sdvx.json) | NOV、ADV、EXH、INF、GRV、HVN、VVD、XCD、NBL、MXM、ULT，以曲库为准 | D、C、B、A、A+、AA、AA+、AAA、AAA+、S | PLAYED、COMPLETE、HARD、MAXXIVE、UC、PUC |
 
-普通 CSV 和 JSON 需要先载入对应曲库，之后可离线导入。SDVX 的 JSON 顶层可加 `player_radar`，依次为 NOTES、PEAK、TSUMAMI、TRICKY、HAND TRIP、ONE HAND 的数值乘以 100，例如 164.25 写为 16425。
+普通 CSV 和 JSON 会等待正在载入的对应曲库，已有本地曲库时可以离线导入。SDVX 的 JSON 顶层可加 `player_radar`，依次为 NOTES、PEAK、TSUMAMI、TRICKY、HAND TRIP、ONE HAND 的数值乘以 100，例如 164.25 写为 16425。
 
 ### BJM 原始成绩 JSON
 

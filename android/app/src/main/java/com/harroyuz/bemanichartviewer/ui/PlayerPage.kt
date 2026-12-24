@@ -1,6 +1,13 @@
 package com.harroyuz.bemanichartviewer.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,11 +31,14 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song: Track, sheet: Sheet) {
     val game = library.type
-    val result = library.scores.board?.linked?.get(sheet.key(song.id))
+    val board = library.scores.board
+    val result = board?.linked?.get(sheet.key(song.id))
+    val artist = song.artist.ifBlank { song.version }
     var radar by remember(song, sheet) { mutableStateOf(false) }
     if (radar) SheetRadarDialog(song, sheet) { radar = false }
     Column(Modifier.fillMaxSize()) {
         AppTopBar("谱面预览", library::close) {
+            FavoriteButton(song.id in library.stars, { library.favorite(song.id) })
             if (sheet.radar.size == 6) TextButton({ radar = true }) { Text("谱面雷达") }
             val modes = game.modes.filter { style -> song.sheets.any { it.style == style } }
             if (modes.size > 1) StylePicker(modes, sheet.style) { style ->
@@ -37,16 +47,22 @@ internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song
             }
         }
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Jacket(song.jacket, song.title, store.jackets, Modifier.size(50.dp))
-                Spacer(Modifier.width(10.dp))
+            Row(verticalAlignment = if (board == null) Alignment.CenterVertically else Alignment.Top) {
+                Jacket(song.jacket, song.title, store.jackets, Modifier.size(48.dp))
+                Spacer(Modifier.width(9.dp))
                 Column(Modifier.weight(1f)) {
-                    AutoScrollingText(song.title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    val caption = result?.let { "${it.scoreText}  ·  ${it.rank}  ·  ${it.lamp}" }
-                        ?: song.artist.ifBlank { song.version }
-                    AutoScrollingText(caption, color = if (result == null) Muted else game.accent, fontSize = 12.sp)
+                    AutoScrollingText(song.title, Modifier.fillMaxWidth().copyOnLongPress(song.title, "曲名"),
+                        color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    if (board == null) {
+                        AutoScrollingText(artist, Modifier.fillMaxWidth().copyOnLongPress(artist, "曲师"),
+                            color = Muted, fontSize = 12.sp)
+                    } else {
+                        ChartScoreSummary(result, result != null && result.key in board.targets) {
+                            AutoScrollingText(artist, Modifier.weight(1f).padding(end = 6.dp).copyOnLongPress(artist, "曲师"),
+                                color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+                        }
+                    }
                 }
-                FavoriteButton(song.id in library.stars, { library.favorite(song.id) })
             }
             Grades(song.sheets.filter { it.style == sheet.style }, sheet) { library.open(song, it) }
             if (sheet.info.isNotBlank() && game == Game.SDVX) {
@@ -87,4 +103,13 @@ internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song
             }
         }
     }
+}
+
+@Composable
+private fun Modifier.copyOnLongPress(text: String, label: String): Modifier {
+    if (text.isBlank()) return this
+    val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
+    val copy = { clipboard.setPrimaryClip(ClipData.newPlainText(label, text)) }
+    return semantics { onLongClick("复制$label") { copy(); true } }
+        .pointerInput(text, label) { detectTapGestures(onLongPress = { copy() }) }
 }

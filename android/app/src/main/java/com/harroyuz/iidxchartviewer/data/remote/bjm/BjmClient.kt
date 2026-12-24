@@ -12,9 +12,6 @@ import android.content.Context
 import android.webkit.WebSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.MediaType.Companion.toMediaType
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -22,9 +19,13 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 
 class BjmClient(context: Context) {
-    private val origin = "https://u.bjmania.com"
     private val musicDatabaseOrigin = "https://assets.bjmania.com"
     private val sessionManager = BjmSessionManager.getInstance(context)
+
+    private val scores = BjmScoreRpc(
+        sessionManager.client(), sessionManager::syncFromWebViewCookieManager,
+        refresh = { sessionManager.refreshWebViewCookiesBlocking() },
+    )
 
     init {
         sessionManager.setUserAgent(
@@ -35,8 +36,7 @@ class BjmClient(context: Context) {
     suspend fun fetchScores(): BjmSyncResult = withContext(Dispatchers.IO) {
         BjmAuthDiagnostics.event("score_sync start=true")
         val user = authMe()
-        val body = requestGrpc("/api/WebUI/GetIidxScores")
-        val decoded = IidxScoreProto.decodeGrpcWeb(body)
+        val decoded = scores.iidxScores()
         BjmAuthDiagnostics.event("score_sync completed=true status=${decoded.status} count=${decoded.scores.size}")
         BjmSyncResult(user = user, scores = decoded.scores, status = decoded.status)
     }
@@ -143,55 +143,11 @@ class BjmClient(context: Context) {
         checkAccount()
         val snapshot = BjmScores.fetch(game,
             readAsset = { requestPublic("$musicDatabaseOrigin/mdb/$it") },
-            rpc = { method, payload -> requestGrpc("/api/WebUI/$method", payload) },
+            rpc = scores::call,
             progress = progress,
         )
         checkAccount()
         snapshot
-    }
-
-    private fun requestGrpc(path: String, payload: ByteArray = ByteArray(0)): ByteArray {
-        val response = request(
-            path = path,
-            method = "POST",
-            body = payload,
-            contentType = "application/grpc-web+proto",
-        )
-        if (response.code == 401 || response.code == 403) {
-            throw BjmAuthException(BjmAuthFailure.fromHttpStatus(response.code))
-        }
-        if (response.code !in 200..299) throw BjmException("BJM 成绩请求失败 (${response.code})")
-        return response.body
-    }
-
-    private fun request(path: String, method: String, body: ByteArray?, contentType: String): HttpResponse {
-        return withBjmAuthRecovery(
-            request = { executeRequest(path, method, body, contentType) },
-            status = { it.code },
-            refresh = { sessionManager.refreshWebViewCookiesBlocking() },
-        )
-    }
-
-    private fun executeRequest(path: String, method: String, body: ByteArray?, contentType: String): HttpResponse {
-        sessionManager.syncFromWebViewCookieManager()
-        val request = Request.Builder()
-            .url(origin + path)
-            .header("Accept", if (contentType == "application/json") "application/json" else "*/*")
-            .header("Content-Type", contentType)
-            .apply {
-                if (contentType == "application/grpc-web+proto") {
-                    header("X-Grpc-Web", "1")
-                    header("X-User-Agent", "grpc-web-javascript/0.1")
-                }
-                method(
-                    method,
-                    body?.toRequestBody(contentType.toMediaType()),
-                )
-            }
-            .build()
-        return sessionManager.client().newCall(request).execute().use { response ->
-            HttpResponse(response.code, response.body?.bytes() ?: ByteArray(0))
-        }
     }
 
     private fun requestPublic(url: String): ByteArray {
@@ -225,6 +181,7 @@ enum class BjmAuthFailureKind {
     NO_COOKIE,
     UNAUTHORIZED,
     FORBIDDEN,
+    SESSION_EXPIRED,
     REDIRECT,
     SERVER_ERROR,
     HTTP_ERROR,
@@ -242,6 +199,7 @@ data class BjmAuthFailure(
             BjmAuthFailureKind.NO_COOKIE -> "未检测到 BJM 登录 Cookie，请先登录 BJM"
             BjmAuthFailureKind.UNAUTHORIZED -> "BJM 登录态已失效（HTTP 401），请重新登录"
             BjmAuthFailureKind.FORBIDDEN -> "BJM 拒绝了当前登录态（HTTP 403），请重新登录"
+            BjmAuthFailureKind.SESSION_EXPIRED -> "BJM 会话已过期（HTTP 419），请重新登录"
             BjmAuthFailureKind.REDIRECT -> "BJM 登录验证被重定向（HTTP $statusCode），请重新登录"
             BjmAuthFailureKind.SERVER_ERROR -> "BJM 服务器异常（HTTP $statusCode），请稍后重试"
             BjmAuthFailureKind.HTTP_ERROR -> "BJM 登录验证失败（HTTP $statusCode）"
@@ -253,6 +211,7 @@ data class BjmAuthFailure(
         fun fromHttpStatus(statusCode: Int): BjmAuthFailure = when (statusCode) {
             401 -> BjmAuthFailure(BjmAuthFailureKind.UNAUTHORIZED, statusCode)
             403 -> BjmAuthFailure(BjmAuthFailureKind.FORBIDDEN, statusCode)
+            419 -> BjmAuthFailure(BjmAuthFailureKind.SESSION_EXPIRED, statusCode)
             in 300..399 -> BjmAuthFailure(BjmAuthFailureKind.REDIRECT, statusCode)
             in 500..599 -> BjmAuthFailure(BjmAuthFailureKind.SERVER_ERROR, statusCode)
             else -> BjmAuthFailure(BjmAuthFailureKind.HTTP_ERROR, statusCode)
@@ -274,5 +233,3 @@ class BjmAuthException(
     val failure: BjmAuthFailure,
     cause: Throwable? = null,
 ) : BjmException(failure.userMessage, cause)
-
-private data class HttpResponse(val code: Int, val body: ByteArray)

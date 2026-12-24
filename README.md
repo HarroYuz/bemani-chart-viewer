@@ -57,6 +57,7 @@ BGM 按音源网址去重，在应用私有目录以 AES-GCM 加密缓存，数�
 | GTDR | BJM、文件 | 成绩、Skill Best 50，DM / GF 分开 |
 | SDVX | BJM、文件 | 成绩、VOLFORCE Best 50、个人与谱面雷达 |
 
+- IIDX 保留原版的通关灯、BP、EX 分与评级差。DDR 的难度格显示 Flare、连击和评级字标。GTDR 显示达成率、等级与 FULL COMBO 或 EXCELLENT。SDVX 的成绩、雷达和曲库使用同一套评级与通关标记。
 - DDR、GTDR 和 SDVX 曲库可按已玩、未玩、通关、未通关、全连、Best 筛选。点击已关联成绩可直接进入对应难度。文件和各 BJM 账号的成绩分开存储。
 - 曲库和音符分开加载。DDR、GTDR 和 SDVX 在进入曲库时检查本地快照，超过 24 小时会刷新，也可点右上角刷新按钮。新曲库校验成功才替换旧文件。已缓存谱面优先从本地读取。需要更新谱面时可手动清理后重新打开。
 - 数据完整性取决于第三方站点。SDVX 的曲目与难度有时先于音符数据上线。GTDR 只列出索引中有 DTX 的谱面。DDR 尚不支持 WARP、负 BPM 与负停拍。遇到缺失或不支持的数据，播放器会显示错误并允许切换难度。
@@ -75,3 +76,5 @@ BGM 按音源网址去重，在应用私有目录以 AES-GCM 加密缓存，数�
 APK 输出目录为 `android/app/build/outputs/apk/`。离线数据核对任务与样本说明见 [验证记录](docs/verification.md)。
 
 本项目基于 [IIDX Chart Viewer](https://github.com/HarroYuz/iidx-chart-viewer) 和 [DDR Chart Viewer](https://github.com/HarroYuz/ddr-chart-viewer) 的实现，沿用 [GPL-3.0](LICENSE)。第三方曲库、曲绘、谱面、音乐与商标的权利归各自权利人。请遵守来源站点的使用条款。
+
+DDR 的 16 个评级字标与 10 个 Flare 徽章沿用 [DDR Chart Viewer 的移动端资源](https://github.com/HarroYuz/ddr-chart-viewer/tree/a73cb5a513bd08a5d131cd63a6394a8a66395cd4/android/app/src/main/res/drawable-nodpi)。字标源自 [DDR WORLD 社区主题](https://github.com/sameascopy/DDR-WORLD-THEME/tree/main/Graphics/ScreenSelectMusic)，徽章源自 [DDR A3 主题](https://github.com/broidmode/DDR-A3-THEME/tree/feature/A3-final/Graphics/MusicWheelItem%20Song%20NormalPart/flare)。相关图形权利归各自权利人。

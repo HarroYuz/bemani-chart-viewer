@@ -8,7 +8,7 @@ import org.junit.Test
 
 class BjmSessionTest {
     @Test fun authErrorsRecoverAndRetryOnlyOnce() {
-        for (first in listOf(401, 403)) for (second in listOf(200, 401, 403)) {
+        for (first in listOf(401, 403, 419)) for (second in listOf(200, 401, 403, 419)) {
             var requests = 0
             var refreshes = 0
             val result = withBjmAuthRecovery(

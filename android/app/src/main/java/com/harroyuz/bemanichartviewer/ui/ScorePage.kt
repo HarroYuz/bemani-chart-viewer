@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -19,12 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import com.harroyuz.bemanichartviewer.LibraryModel
 import com.harroyuz.bemanichartviewer.data.*
 import com.harroyuz.bemanichartviewer.score.*
@@ -78,7 +75,8 @@ internal fun ScorePage(library: LibraryModel.Library, store: LibraryStore, iidx:
         }
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(query, { query = it; reset() }, singleLine = true, modifier = Modifier.weight(1f),
-                shape = MaterialTheme.shapes.medium, placeholder = { Text("搜索曲名、曲师或编号", fontSize = 14.sp) },
+                shape = MaterialTheme.shapes.medium, placeholder = { Text("搜索曲名、曲师或编号", fontSize = 14.sp, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                 trailingIcon = if (query.isEmpty()) null else { {
@@ -111,7 +109,7 @@ internal fun ScorePage(library: LibraryModel.Library, store: LibraryStore, iidx:
             val combo = results.count { it.row.combo }
             "${results.size} 张谱面   ·   通关 $passed   ·   ${if (game == Game.SDVX) "UC" else "FC"} $combo"
         }
-        Text(summary, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+        Text(summary, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp).fitLabel())
         if (results.isEmpty()) {
             Text(if (all.isEmpty()) "暂无 ${style.label} 成绩" else "没有符合条件的成绩",
                 modifier = Modifier.padding(top = 28.dp).align(Alignment.CenterHorizontally), color = Muted)
@@ -132,7 +130,13 @@ internal fun ResultCard(entry: Entry, library: LibraryModel.Library, store: Libr
     val game = library.type
     val track = entry.track
     val sheet = entry.sheet
-    val rating = game.ratingText(row.rating)
+    val date = scoreDate(row.time)
+    val ranked = position != null
+    val target = inBest || ranked
+    val title = track?.title ?: row.chart.title
+    val artist = track?.artist.orEmpty().ifBlank { row.chart.artist }
+    val pool = row.chart.pool.takeUnless { it == Pool.UNRATED || it == Pool.BEST }?.name
+    val difficulty = sheet?.takeIf { it.isDance() }?.info?.takeIf { it.isNotBlank() } ?: row.chart.label
     val playable = track != null && sheet != null
     val focus = LocalFocusManager.current
     val top = position != null && position <= 3
@@ -143,19 +147,16 @@ internal fun ResultCard(entry: Entry, library: LibraryModel.Library, store: Libr
     }
     if (details) {
         AlertDialog(onDismissRequest = { details = false }, title = {
-            Text(track?.title ?: row.chart.title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(listOf(row.style.label, row.chart.label, row.levelText).joinToString("  ·  "),
-                    color = game.accent, fontWeight = FontWeight.SemiBold)
-                Text(listOf(row.scoreText, row.rank, row.lamp).joinToString("  ·  "), color = Ink)
-                val lamp = if (game == Game.DDR && row.passed) "   ·   Flare ${row.flareText}" else ""
-                val metric = if (game == Game.SDVX) "VF" else "Skill"
-                Text("$metric $rating$lamp", color = game.accent)
-                if (row.time > 0) {
-                    val date = Date(if (row.time > 100_000_000_000L) row.time else row.time * 1000L)
-                    Text(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(date), color = Muted)
-                }
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (artist.isNotBlank()) Text(artist, fontSize = 13.sp, color = Muted)
+                Text(listOfNotNull(row.style.label, difficulty, sheet?.caption ?: row.levelText, pool).joinToString("  ·  "),
+                    color = sheet?.let { tint(it) } ?: game.accent, fontWeight = FontWeight.SemiBold)
+                ScoreAndRank(row, 20.sp)
+                ScoreModifiers(row)
+                if (target) Text(row.targetName(), color = Purple, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                if (date.isNotEmpty()) Text(date, color = Muted, fontSize = 13.sp)
                 Text("曲目编号  ${row.key.id}", color = Muted, fontSize = 12.sp)
                 if (!playable) Text("当前曲库没有可确认的对应谱面，已保留这条成绩。", color = Muted)
             }
@@ -167,39 +168,49 @@ internal fun ResultCard(entry: Entry, library: LibraryModel.Library, store: Libr
         shape = MaterialTheme.shapes.medium, color = CardSurface,
         border = BorderStroke(1.dp, if (top) game.accent.copy(.34f) else Outline),
     ) {
-        Row(Modifier.fillMaxWidth().combinedClickable(
+        Column(Modifier.fillMaxWidth().combinedClickable(
             onClickLabel = if (playable) "打开谱面" else "查看成绩详情",
             onLongClickLabel = "查看成绩详情", onLongClick = { details = true }, onClick = ::open,
-        ).padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (position != null) Text(position.toString(), Modifier.width(28.dp), fontSize = 14.sp,
-                color = if (top) game.accent else Muted, fontWeight = FontWeight.Bold)
-            Jacket(track?.jacket, track?.title ?: row.chart.title, store.jackets, Modifier.size(46.dp))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                val part = if (game == Game.GTDR) "${row.style.label} " else ""
-                val badge = when {
-                    !playable -> "  ·  未关联谱面"
-                    inBest -> "  ·  BEST"
-                    game == Game.GTDR || game == Game.DDR -> "  ·  ${row.chart.pool.name}"
-                    else -> ""
+        ).padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                if (position != null) {
+                    Text(position.toString(), Modifier.widthIn(min = 18.dp), fontSize = 14.sp,
+                        color = if (top) game.accent else Muted, fontWeight = FontWeight.Bold)
                 }
-                Text("$part${row.chart.label} ${row.levelText}$badge", fontSize = 11.sp,
-                    color = sheet?.let { tint(it) } ?: Muted, fontWeight = FontWeight.Bold, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
-                AutoScrollingText(track?.title ?: row.chart.title, color = Ink, fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold, lineHeight = 21.sp)
-                val flare = if (game == Game.DDR && row.passed) "  ·  ${row.flareText}" else ""
-                Text("${row.rank}  ·  ${row.lamp}$flare", color = if (row.combo) game.accent else Muted,
-                    fontSize = 11.sp, maxLines = 1, lineHeight = 16.sp)
+                Jacket(track?.jacket, title, store.jackets, Modifier.size(46.dp))
+                Column(Modifier.weight(1f)) {
+                    val version = listOfNotNull(track?.version?.takeIf { it.isNotBlank() }, pool)
+                        .joinToString(" · ").ifBlank { game.title }
+                    AutoScrollingText(version, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+                    AutoScrollingText(title, color = Ink, fontSize = 16.sp, lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    AutoScrollingText(artist.ifBlank { "曲师未收录" }, color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+                }
+                val ink = sheet?.let { tint(it) } ?: game.accent
+                Column(Modifier.widthIn(min = 60.dp, max = 86.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (sheet != null) SheetLevel(sheet, ink, 24.sp)
+                    else Text(row.levelText, color = ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    val part = if (game == Game.GTDR) "${row.style.label} " else ""
+                    Text(part + difficulty, Modifier.fitLabel(), color = ink,
+                        fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold)
+                }
             }
-            Spacer(Modifier.width(6.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                val ranked = position != null
-                Text(if (ranked) rating else row.scoreText, color = if (ranked) game.accent else Ink,
-                    fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
-                Text(if (ranked) row.scoreText else (if (game == Game.SDVX) "VF " else "Skill ") + rating,
-                    color = if (ranked) Muted else game.accent, fontSize = 12.sp, maxLines = 1)
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ScoreAndRank(row)
+                    ScoreModifiers(row, showRating = !ranked)
+                }
+                Column(Modifier.widthIn(max = 122.dp), horizontalAlignment = Alignment.End) {
+                    if (ranked) RatingText(row, prominent = true)
+                    if (target && (!ranked || game == Game.DDR)) {
+                        Text(row.targetName(), Modifier.fitLabel(), color = Purple, fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp, lineHeight = 15.sp)
+                    }
+                    if (date.isNotEmpty()) Text(date, Modifier.fitLabel(), color = Muted, fontSize = 10.sp,
+                        lineHeight = 14.sp, letterSpacing = 0.sp)
+                }
             }
+            if (!playable) Text("尚未关联 ${game.source} 谱面", color = Muted, fontSize = 11.sp, lineHeight = 14.sp)
         }
     }
 }

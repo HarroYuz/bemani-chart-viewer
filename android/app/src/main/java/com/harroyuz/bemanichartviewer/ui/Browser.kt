@@ -25,6 +25,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -69,9 +70,9 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
     }
     BackHandler(query.isNotEmpty()) { query = ""; resetScroll() }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("曲库", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            if (game == Game.SDVX) Text("SOUND VOLTEX", color = game.accent, style = MaterialTheme.typography.labelLarge)
+        ScoreHeader("曲库") {
+            if (game == Game.SDVX) Text("SOUND VOLTEX", Modifier.widthIn(max = 150.dp).fitLabel(),
+                color = game.accent, style = MaterialTheme.typography.labelLarge)
             else StylePicker(game.modes, style) {
                 library.switch(it)
                 resetScroll()
@@ -84,7 +85,7 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(query, { query = it; resetScroll() }, singleLine = true,
                 modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium,
-                placeholder = { Text("搜索曲名、曲师", fontSize = 14.sp) },
+                placeholder = { Text("搜索曲名、曲师", Modifier.fitLabel(), fontSize = 14.sp) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                 trailingIcon = if (query.isEmpty()) null else { {
@@ -175,8 +176,8 @@ internal fun StylePicker(modes: List<Style>, selected: Style, onSelect: (Style) 
             val active = selected == mode
             Surface(onClick = { onSelect(mode) }, color = if (active) CardSurface else Color.Transparent,
                 shape = RoundedCornerShape(9.dp), shadowElevation = if (active) 1.dp else 0.dp) {
-                Box(Modifier.widthIn(min = 48.dp).height(36.dp).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
-                    Text(mode.label, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                Box(Modifier.width(48.dp).height(36.dp).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
+                    Text(mode.label, Modifier.fitLabel(), fontWeight = FontWeight.Bold, fontSize = 13.sp,
                         color = if (active) MaterialTheme.colorScheme.primary else Muted)
                 }
             }
@@ -224,11 +225,15 @@ private fun SongCard(song: Track, hits: List<Sheet>, game: Game, store: LibraryS
 }
 
 internal fun tint(sheet: Sheet): Color = when (sheet.label) {
-    "NOV", "BEG" -> Color(0xFF0D7793)
-    "BSC", "BAS" -> if (sheet.label == "BAS") Color(0xFF986400) else Color(0xFF2474BF)
-    "DIF", "EXT" -> Color(0xFFC83D4D)
+    "BEG" -> Color(0xFF198D9B)
+    "BAS" -> Color(0xFF9A6700)
+    "DIF" -> Color(0xFFD04C77)
+    "EXP" -> Color(0xFF1B8657)
+    "CHA" -> Color(0xFF5635B8)
+    "NOV" -> Color(0xFF0D7793)
+    "BSC" -> Color(0xFF2474BF)
+    "EXT" -> Color(0xFFC83D4D)
     "ADV" -> Color(0xFFA15B00)
-    "EXP" -> Color(0xFF107753)
     "MXM", "ULT" -> Color(0xFF234066)
     "EXH" -> Color(0xFFAB3058)
     else -> Color(0xFF7041C4)
@@ -236,29 +241,40 @@ internal fun tint(sheet: Sheet): Color = when (sheet.label) {
 
 @Composable
 internal fun Grades(sheets: List<Sheet>, selected: Sheet?, scores: Map<Sheet, ResultRow?>? = null, open: (Sheet) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    val dance = sheets.firstOrNull()?.isDance() == true
+    val showLabel = !dance || selected != null
+    val band = sheets.firstOrNull()?.style in Game.GTDR.modes
+    val density = LocalDensity.current
+    val levelHeight = with(density) { (if (dance) 25.sp else 21.sp).toDp().coerceAtMost(36.dp) }
+    val labelHeight = with(density) { 13.sp.toDp().coerceAtMost(21.dp) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         sheets.forEach { sheet ->
             val active = selected == sheet
             val accent = tint(sheet)
-            val ink = if (active) Color.White else accent
+            val label = if (dance && sheet.info.isNotBlank()) sheet.info else sheet.label
+            val ink = if (active && !dance) Color.White else accent
             Surface(onClick = { if (!active) open(sheet) }, shape = RoundedCornerShape(10.dp),
-                color = if (active) accent else accent.copy(alpha = .08f),
-                modifier = Modifier.weight(1f).semantics { contentDescription = "${sheet.label} ${sheet.caption}" }) {
-                Column(Modifier.heightIn(min = 46.dp), verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    AutoScrollingText(sheet.caption, color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 21.sp)
-                    Text(sheet.label, color = ink, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, lineHeight = 13.sp)
-                    if (scores != null) {
-                        val result = scores[sheet]
-                        val badge = result?.let { row -> when {
-                            row.auto -> "AUTO"
-                            row.game == Game.GTDR -> row.scoreText
-                            row.combo -> row.rank + " " + row.lamp
-                            else -> row.rank
-                        } } ?: "—"
-                        Text(badge, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, lineHeight = 14.sp,
-                            color = if (result?.passed == true) ink else Muted, maxLines = 1)
+                color = when {
+                    dance -> accent.copy(alpha = if (active) .18f else .09f)
+                    active -> accent
+                    else -> accent.copy(.08f)
+                },
+                border = if (dance) BorderStroke(if (active) 2.dp else 1.dp,
+                    if (active) accent else accent.copy(.45f)) else null,
+                modifier = Modifier.weight(1f).semantics {
+                    contentDescription = "${sheet.style.label} $label ${sheet.caption}"
+                }) {
+                Column(Modifier.heightIn(min = 46.dp).padding(vertical = 2.dp),
+                    verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.height(levelHeight).padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
+                        SheetLevel(sheet, ink, if (dance) 20.sp else 17.sp)
                     }
+                    if (showLabel) Box(Modifier.height(labelHeight).padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.Center) {
+                        Text(label, Modifier.fitLabel(), color = ink, fontWeight = FontWeight.SemiBold,
+                            fontSize = if (dance) 9.sp else 10.sp, lineHeight = 13.sp)
+                    }
+                    if (scores != null) ChartBadges(scores[sheet], band)
                 }
             }
         }

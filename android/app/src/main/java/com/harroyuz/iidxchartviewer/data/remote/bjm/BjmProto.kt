@@ -3,44 +3,25 @@ package com.harroyuz.iidxchartviewer.data.remote.bjm
 import com.harroyuz.iidxchartviewer.data.text.decodeHtmlEntities
 import com.harroyuz.iidxchartviewer.domain.model.BjmMusic
 import com.harroyuz.iidxchartviewer.domain.model.BjmScore
-import java.io.ByteArrayOutputStream
+import com.harroyuz.bemanichartviewer.score.BjmScores
+import com.harroyuz.ddrchartviewer.data.remote.bjm.ProtoReader
 import java.nio.charset.StandardCharsets
 
 internal object IidxScoreProto {
     data class Decoded(val scores: List<BjmScore>, val status: Int)
 
     fun decodeGrpcWeb(body: ByteArray): Decoded {
-        val messages = mutableListOf<ByteArray>()
-        var offset = 0
-        while (offset + 5 <= body.size) {
-            val flags = body[offset].toInt() and 0xff
-            val length = ((body[offset + 1].toInt() and 0xff) shl 24) or
-                ((body[offset + 2].toInt() and 0xff) shl 16) or
-                ((body[offset + 3].toInt() and 0xff) shl 8) or
-                (body[offset + 4].toInt() and 0xff)
-            val end = offset + 5 + length
-            if (end > body.size) throw BjmException("BJM gRPC-Web 返回数据不完整")
-            if (flags and 0x80 == 0) messages += body.copyOfRange(offset + 5, end)
-            offset = end
-        }
-        if (offset != body.size) throw BjmException("BJM gRPC-Web 返回帧格式错误")
-        val payload = ByteArrayOutputStream().apply { messages.forEach(::write) }.toByteArray()
-        return decodeResponse(payload)
-    }
-
-    private fun decodeResponse(bytes: ByteArray): Decoded {
-        val reader = ProtoReader(bytes)
+        val reader = ProtoReader(BjmScores.message(body))
         val scores = mutableListOf<BjmScore>()
+        // The protobuf status is informational. Only the transport's grpc-status signals an RPC error.
         var status = 0
-        while (!reader.isAtEnd()) {
-            val tag = reader.readVarint()
-            val field = (tag shr 3).toInt()
-            val wireType = (tag and 7).toInt()
+        reader.fields { field, wire ->
             when {
-                field == 1 && wireType == 2 -> scores += decodeScore(reader.readBytes())
-                field == 2 && wireType == 0 -> status = reader.readVarint().toInt()
-                else -> reader.skip(wireType)
+                field == 1 && wire == 2 -> scores += decodeScore(reader.bytes())
+                field == 2 && wire == 0 -> status = reader.varint().toInt()
+                else -> return@fields false
             }
+            true
         }
         return Decoded(scores, status)
     }
@@ -56,66 +37,24 @@ internal object IidxScoreProto {
         var exScore = 0
         var option1 = 0L
         var option2 = 0L
-        while (!reader.isAtEnd()) {
-            val tag = reader.readVarint()
-            val field = (tag shr 3).toInt()
-            val wireType = (tag and 7).toInt()
-            if (wireType == 0) {
-                val value = reader.readVarint()
-                when (field) {
-                    1 -> musicId = value.toInt()
-                    2 -> playStyle = value.toInt()
-                    3 -> noteId = value.toInt()
-                    4 -> clearFlag = value.toInt()
-                    5 -> missCount = value.toInt()
-                    6 -> time = value
-                    7 -> exScore = value.toInt()
-                    10 -> option1 = value
-                    11 -> option2 = value
-                }
-            } else {
-                reader.skip(wireType)
+        reader.fields { field, wire ->
+            if (wire != 0) return@fields false
+            val value = reader.varint()
+            when (field) {
+                1 -> musicId = value.toInt()
+                2 -> playStyle = value.toInt()
+                3 -> noteId = value.toInt()
+                4 -> clearFlag = value.toInt()
+                5 -> missCount = value.toInt()
+                6 -> time = value
+                7 -> exScore = value.toInt()
+                10 -> option1 = value
+                11 -> option2 = value
             }
+            true
         }
+        require(musicId > 0) { "BJM 返回了缺少曲目编号的 IIDX 成绩，已保留本地数据" }
         return BjmScore(musicId, playStyle, noteId, clearFlag, missCount, time, exScore, option1, option2)
-    }
-
-    private class ProtoReader(private val bytes: ByteArray) {
-        private var offset = 0
-        fun isAtEnd() = offset >= bytes.size
-
-        fun readVarint(): Long {
-            var value = 0L
-            var shift = 0
-            while (offset < bytes.size) {
-                val current = bytes[offset++].toInt() and 0xff
-                value = value or ((current and 0x7f).toLong() shl shift)
-                if (current and 0x80 == 0) return value
-                shift += 7
-                if (shift > 63) throw BjmException("BJM protobuf varint 过长")
-            }
-            throw BjmException("BJM protobuf 数据不完整")
-        }
-
-        fun readBytes(): ByteArray {
-            val length = readVarint().toInt()
-            if (length < 0 || offset + length > bytes.size) throw BjmException("BJM protobuf 消息不完整")
-            return bytes.copyOfRange(offset, offset + length).also { offset += length }
-        }
-
-        fun skip(wireType: Int) {
-            when (wireType) {
-                0 -> readVarint()
-                1 -> offset += 8
-                2 -> {
-                    val length = readVarint().toInt()
-                    offset += length
-                }
-                5 -> offset += 4
-                else -> throw BjmException("不支持的 BJM protobuf 类型：$wireType")
-            }
-            if (offset > bytes.size) throw BjmException("BJM protobuf 字段越界")
-        }
     }
 }
 

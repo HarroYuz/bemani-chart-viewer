@@ -50,7 +50,7 @@ internal fun BestPage(library: LibraryModel.Library, store: LibraryStore, iidx: 
                             if (!active) { library.switch(choice.styles.first()); list.requestScrollToItem(0) }
                         }, color = if (active) CardSurface else Color.Transparent, shape = RoundedCornerShape(9.dp),
                             shadowElevation = if (active) 1.dp else 0.dp) {
-                            Text(choice.name, Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            Text(choice.name, Modifier.widthIn(max = 54.dp).padding(horizontal = 10.dp, vertical = 7.dp).fitLabel(),
                                 fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (active) game.accent else Muted)
                         }
                     }

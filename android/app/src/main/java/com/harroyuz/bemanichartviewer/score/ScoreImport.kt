@@ -10,10 +10,9 @@ import org.json.JSONObject
 /** UTF-8 single-line CSV, JSON rows with the same fields, or a BJM score response converted to JSON.
  * Reject the entire import on an invalid row. File replacement is a separate, explicit operation. */
 internal object ScoreImport {
-    fun parse(
-        text: String, game: Game, catalog: List<Track>, now: Long,
-        database: () -> BjmDatabase = { error("需要 BJM 曲目表") },
-    ): ScoreSnapshot {
+    data class Input(val game: Game, val root: JSONObject?, val data: JSONArray, val bjm: Boolean)
+
+    fun read(text: String, game: Game): Input {
         val input = text.removePrefix("\uFEFF").trim()
         require(input.isNotEmpty()) { "文件为空" }
         val root = if (input.startsWith('{')) JSONObject(input) else null
@@ -33,6 +32,16 @@ internal object ScoreImport {
             Game.SDVX -> first.has("music_type") || (first.has("music_id") && first.has("clear_type"))
             else -> false
         }
+        return Input(game, root, data, bjm)
+    }
+
+    fun parse(
+        text: String, game: Game, catalog: List<Track>, now: Long,
+        database: () -> BjmDatabase = { error("需要 BJM 曲目表") },
+    ) = resolve(read(text, game), catalog, now, database)
+
+    fun resolve(input: Input, catalog: List<Track>, now: Long, database: () -> BjmDatabase): ScoreSnapshot {
+        val (game, root, data, bjm) = input
         val db = if (bjm) database().also { require(it.game == game) } else null
         val lookup = if (bjm) null else Lookup(game, catalog)
         val rows = (0 until data.length()).mapNotNull { index ->

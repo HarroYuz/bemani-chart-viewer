@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.harroyuz.bemanichartviewer.ui.fitLabel
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,7 +45,7 @@ internal fun MusicButton(t: Transport, delay: Int = t.trim) {
         .combinedClickable(onLongClickLabel = "选择音源", onLongClick = t::sourceDialog,
             onClick = { if (cue == null) t.sourceDialog() else t.toggleMusic(delay) }),
         contentAlignment = Alignment.Center) {
-        Text("♫ $text", color = if (cue == null) Muted else color, fontSize = 12.sp, maxLines = 1,
+        Text("♫ $text", Modifier.fitLabel(), color = if (cue == null) Muted else color, fontSize = 12.sp, maxLines = 1,
             fontWeight = FontWeight.SemiBold)
     }
 }

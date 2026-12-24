@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.harroyuz.bemanichartviewer.ui.fitLabel
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -132,7 +133,7 @@ private fun Controls(t: Transport, score: Sequence, delay: Int) {
             Column(Modifier.weight(1f)) {
                 AutoScrollingText("${score.clock.bpmAt(position).roundToInt()} BPM  ·  ${bar + 1}/${score.bars.size} 小节",
                     color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp)
-                Text("${stamp(position)} / ${stamp(score.duration)}", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                Text("${stamp(position)} / ${stamp(score.duration)}", Modifier.fitLabel(), color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
             }
             MusicButton(t, delay)
             NavKey("|‹", "上一小节") {

@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.harroyuz.bemanichartviewer.ui.fitLabel
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -75,11 +76,15 @@ import kotlin.math.*
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("谱面播放器", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    AutoScrollingText("BPM ${"%.1f".format(Locale.ROOT, timeline.bpmAt(position))} · 小节 ${(timeline.beatAt(position).coerceAtLeast(0.0) / 4).toInt() + 1}", color = Muted, fontSize = 11.sp)
+                    val tempo = "%.1f".format(Locale.ROOT, timeline.bpmAt(position))
+                    val bar = (timeline.beatAt(position).coerceAtLeast(0.0) / 4).toInt() + 1
+                    AutoScrollingText("$tempo BPM · 第 $bar 小节", color = Ink, fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold, lineHeight = 17.sp)
+                    Text("${clock(position)} / ${clock(timeline.duration)}", Modifier.fitLabel(),
+                        color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
                 }
                 MusicButton(t)
-                TextButton({ t.seek(timeline.start) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(38.dp)) { AutoScrollingText("重置", fontSize = 11.sp) }
+                TextButton({ t.seek(timeline.start) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(38.dp)) { Text("重置", Modifier.fitLabel(), fontSize = 11.sp) }
                 TextButton({
                     val beat = timeline.beatAt(position)
                     val start = floor(beat / 4) * 4
@@ -91,10 +96,8 @@ import kotlin.math.*
                     contentPadding = PaddingValues(0.dp), modifier = Modifier.width(34.dp).semantics { contentDescription = "下一小节" }) { Text("›|", fontSize = 18.sp) }
             }
             MusicStatus(t)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                AutoScrollingText("${clock(position)} / ${clock(timeline.duration)}", color = Muted, fontSize = 10.sp)
-                AutoScrollingText("${chart.notes.size} 音符 · 拖动谱面定位", color = Muted, fontSize = 10.sp)
-            }
+            Text("${chart.notes.size} 音符 · 拖动谱面定位", Modifier.align(Alignment.End).fitLabel(),
+                color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
             Slider(value = position.toFloat().coerceIn(timeline.start.toFloat(), timeline.duration.toFloat()), onValueChange = { t.seek(it.toDouble()) },
                 valueRange = timeline.start.toFloat()..timeline.duration.toFloat(), modifier = Modifier.height(32.dp))
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
