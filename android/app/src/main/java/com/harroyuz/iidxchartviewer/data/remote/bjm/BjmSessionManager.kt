@@ -10,8 +10,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import okhttp3.Cookie
-import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -23,8 +21,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
-/** Synchronizes persistent WebView credentials with the native API cookie jar. */
+/** WebView's persistent CookieManager is the sole authority for BJM credentials. */
 class BjmSessionManager private constructor(context: Context) {
     companion object {
         const val ORIGIN = "https://u.bjmania.com"
@@ -46,12 +46,25 @@ class BjmSessionManager private constructor(context: Context) {
     private val webViewCookieManager = CookieManager.getInstance().apply {
         setAcceptCookie(true)
     }
-    private val cookieJar = BjmCookieJar()
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val webViewRefreshLock = Any()
-    private var referer = DEFAULT_REFERER
-    private var userAgent = ""
+    private val sessionGate = BjmSessionGate()
+    private val status = MutableStateFlow(BjmSessionStatus.UNVERIFIED)
+    internal val sessionStatus = status.asStateFlow()
+    internal fun updateStatus(next: BjmSessionStatus) { status.value = next }
+    // All native authenticated operations, including cookie refresh and logout, share this lock.
+    // Never wait for it on the UI thread: a refresh can require WebView main-thread callbacks.
+    internal fun <T> withSession(block: () -> T): T {
+        check(Looper.myLooper() != Looper.getMainLooper())
+        return sessionGate.run(block)
+    }
+    internal fun beginLoginActivity(): Long = sessionGate.beginLogin()
+    internal fun finishLoginActivity(token: Long) = sessionGate.finishLogin(token)
+    internal fun allowsProbe(token: Long?): Boolean = sessionGate.allowsProbe(token)
+    internal fun allowsScoreRequest(): Boolean = sessionGate.allowsScoreRequest()
+    @Volatile private var referer = DEFAULT_REFERER
+    @Volatile private var userAgent = ""
 
     private val interceptor = Interceptor { chain ->
         val original = chain.request()
@@ -62,12 +75,19 @@ class BjmSessionManager private constructor(context: Context) {
         if (original.url.host == HOST && original.header("Referer") == null) {
             builder.header("Referer", referer)
         }
+        if (original.url.host == HOST && original.url.isHttps && original.header("Cookie") == null) {
+            // getCookie(url) applies the server's path, domain and expiry rules. Flattening a
+            // root cookie string into a native jar loses those rules and can reintroduce stale values.
+            webViewCookieManager.getCookie(original.url.toString())?.takeIf(String::isNotBlank)?.let {
+                builder.header("Cookie", it)
+            }
+        }
         if (original.url.host == HOST && requiresCsrfHeaders(original.method)) {
             if (original.header("X-Requested-With") == null) {
                 builder.header("X-Requested-With", "XMLHttpRequest")
             }
             if (original.header("X-XSRF-TOKEN") == null) {
-                xsrfToken()?.takeIf(String::isNotBlank)?.let {
+                xsrfToken(original.url)?.takeIf(String::isNotBlank)?.let {
                     builder.header("X-XSRF-TOKEN", it)
                 }
             }
@@ -80,72 +100,61 @@ class BjmSessionManager private constructor(context: Context) {
     }
 
     private val client = OkHttpClient.Builder()
-        .cookieJar(cookieJar)
-        .followRedirects(true)
-        .followSslRedirects(true)
+        // Do not forward the manually attached Cookie header to a redirected origin.
+        // A login redirect is classified explicitly by the caller instead.
+        .followRedirects(false)
+        .followSslRedirects(false)
         .addInterceptor(interceptor)
         .build()
 
     /** A probe must use the cookies currently held by WebView, even before a request sync. */
-    private val probeClient = OkHttpClient.Builder()
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .addInterceptor(interceptor)
-        .build()
+    private val probeClient = client
 
     fun client(): OkHttpClient = client
 
-    @Synchronized
     fun setUserAgent(value: String) {
         if (value.isNotBlank()) userAgent = value
     }
 
-    @Synchronized
     fun setReferer(value: String) {
         val uri = Uri.parse(value.trim())
         val normalized = value.trim().takeIf { uri.getScheme() == "https" && uri.getHost() == HOST }
         if (!normalized.isNullOrBlank()) referer = normalized
     }
 
-    @Synchronized
-    fun syncFromWebViewCookieManager() {
-        val header = readWebViewCookieHeaderWithWarmup() ?: return
-        cookieJar.replaceAll(parseWebViewCookies(header))
-    }
+    fun syncFromWebViewCookieManager() { webViewCookieManager.flush() }
 
-    @Synchronized
-    fun hasWebViewCookies(): Boolean = !webViewCookieManager.getCookie(ORIGIN).isNullOrBlank()
+    fun hasWebViewCookies(): Boolean = listOf("/", "/api/auth/me", "/api/WebUI/GetIidxScores")
+        .any { !webViewCookieManager.getCookie(ORIGIN + it).isNullOrBlank() }
 
-    @Synchronized
-    fun clearNativeSession() {
-        cookieJar.clear()
-    }
-
-    @Synchronized
     fun clearAllSession() {
         BjmAuthDiagnostics.event("session_clear explicit_logout=true")
-        clearNativeSession()
-        val current = webViewCookieManager.getCookie(ORIGIN).orEmpty()
-        current.split(';')
+        val paths = listOf("/", "/login", "/api", "/api/auth", "/api/auth/me", "/api/WebUI",
+            "/api/WebUI/GetIidxScores", "/api/WebUI/GetDdrScores", "/api/WebUI/GetSdvxScores",
+            "/api/WebUI/GetSdvxProfile", "/api/WebUI/GetGitadoraMBestScoreEx")
+        val names = paths.flatMap { path -> webViewCookieManager.getCookie(ORIGIN + path).orEmpty().split(';') }
             .asSequence()
             .map(String::trim)
             .mapNotNull { item -> item.indexOf('=').takeIf { it > 0 }?.let { item.substring(0, it).trim() } }
-            .distinct()
-            .forEach { name ->
-                webViewCookieManager.setCookie(
-                    ORIGIN,
-                    "$name=; Expires=Wed, 31 Dec 2000 23:59:59 GMT; Path=/",
-                )
+            .distinct().toList()
+        names.forEach { name ->
+            paths.forEach { path ->
+                val expiry = "$name=; Expires=Wed, 31 Dec 2000 23:59:59 GMT; Path=$path; Secure"
+                webViewCookieManager.setCookie(ORIGIN, expiry)
+                webViewCookieManager.setCookie(ORIGIN, "$expiry; Domain=$HOST")
+                webViewCookieManager.setCookie(ORIGIN, "$expiry; Domain=bjmania.com")
             }
+        }
         webViewCookieManager.flush()
+        updateStatus(BjmSessionStatus.UNVERIFIED)
     }
 
     fun probeAuthMeWithWebViewCookies(): AuthCheckResult {
         BjmAuthDiagnostics.cookies("probe_before")
-        val cookieHeader = readWebViewCookieHeaderWithWarmup()
+        val cookieHeader = readWebViewCookieHeaderWithWarmup("$ORIGIN/api/auth/me")
         BjmAuthDiagnostics.event("probe cookiePresent=${!cookieHeader.isNullOrBlank()}")
         if (cookieHeader.isNullOrBlank()) {
-            BjmAuthDiagnostics.event("probe result=NO_COOKIE networkRequest=false recoveryAttempt=false")
+            BjmAuthDiagnostics.event("probe result=NO_COOKIE networkRequest=false")
             return AuthCheckResult(false, 0, 0, false, "")
         }
         val request = Request.Builder()
@@ -163,6 +172,7 @@ class BjmSessionManager private constructor(context: Context) {
                 cookieLength = cookieHeader.length,
                 hadCookie = true,
                 body = response.body?.string().orEmpty(),
+                loginRedirect = isBjmLoginRedirect(request.url, response.header("Location"), response.code),
             )
         }
     }
@@ -180,7 +190,7 @@ class BjmSessionManager private constructor(context: Context) {
             val refreshed = AtomicBoolean(false)
             val finished = AtomicBoolean(false)
             val webViewRef = AtomicReference<WebView?>(null)
-            val currentUserAgent = synchronized(this) { userAgent }
+            val currentUserAgent = userAgent
 
             fun finish(success: Boolean) {
                 if (!finished.compareAndSet(false, true)) return
@@ -249,9 +259,8 @@ class BjmSessionManager private constructor(context: Context) {
     private fun requiresCsrfHeaders(method: String): Boolean =
         !method.equals("GET", ignoreCase = true) && !method.equals("HEAD", ignoreCase = true)
 
-    @Synchronized
-    private fun xsrfToken(): String? {
-        val header = readWebViewCookieHeaderWithWarmup() ?: return null
+    private fun xsrfToken(url: HttpUrl): String? {
+        val header = webViewCookieManager.getCookie(url.toString()) ?: return null
         return extractCookieValue(header, XSRF_COOKIE_NAME)
             ?.let { runCatching { URLDecoder.decode(it, StandardCharsets.UTF_8.name()) }.getOrNull() }
     }
@@ -266,28 +275,9 @@ class BjmSessionManager private constructor(context: Context) {
         }
     }
 
-    private fun parseWebViewCookies(header: String): List<Cookie> =
-        header.split(';')
-            .asSequence()
-            .map(String::trim)
-            .mapNotNull { item ->
-                val separator = item.indexOf('=')
-                if (separator <= 0) return@mapNotNull null
-                val name = item.substring(0, separator).trim()
-                val value = item.substring(separator + 1).trim()
-                if (name.isBlank()) null else Cookie.Builder()
-                    .name(name)
-                    .value(value)
-                    .hostOnlyDomain(HOST)
-                    .path("/")
-                    .secure()
-                    .build()
-            }
-            .toList()
-
-    private fun readWebViewCookieHeaderWithWarmup(): String? {
+    private fun readWebViewCookieHeaderWithWarmup(url: String): String? {
         repeat(COOKIE_SYNC_RETRY_COUNT + 1) { attempt ->
-            webViewCookieManager.getCookie(ORIGIN)?.takeIf(String::isNotBlank)?.let { return it }
+            webViewCookieManager.getCookie(url)?.takeIf(String::isNotBlank)?.let { return it }
             if (attempt < COOKIE_SYNC_RETRY_COUNT) SystemClock.sleep(COOKIE_SYNC_RETRY_DELAY_MS)
         }
         return null
@@ -311,5 +301,6 @@ class BjmSessionManager private constructor(context: Context) {
         val cookieLength: Int,
         val hadCookie: Boolean,
         val body: String,
+        val loginRedirect: Boolean = false,
     )
 }

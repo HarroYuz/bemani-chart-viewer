@@ -5,7 +5,6 @@ import android.content.Intent
 import com.harroyuz.iidxchartviewer.domain.model.BjmUser
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebView
@@ -32,6 +31,7 @@ class BjmLoginActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private lateinit var bjmClient: BjmClient
     private lateinit var sessionManager: BjmSessionManager
+    private var loginToken: Long? = null
     private val handler = Handler(Looper.getMainLooper())
     private val probeExecutor = Executors.newSingleThreadExecutor()
     private var loginCompleted = false
@@ -48,7 +48,9 @@ class BjmLoginActivity : ComponentActivity() {
             val currentPoll = this
             probeExecutor.execute {
                 val authenticated = runCatching {
-                    if (!hasWebViewCookies()) null else bjmClient.probeAuthMe().user
+                    // While the user is signing in, do not create a second hidden WebView
+                    // or rotate the session through a separate recovery request.
+                    if (!bjmClient.hasStoredCookies()) null else bjmClient.probeAuthMe(recover = false, loginToken = loginToken).user
                 }.getOrNull()
                 BjmAuthDiagnostics.event("login_poll authenticated=${authenticated != null}")
                 runOnUiThread {
@@ -63,9 +65,6 @@ class BjmLoginActivity : ComponentActivity() {
 
     private companion object {
         const val AUTH_PROBE_INTERVAL_MS = 1_200L
-        const val COOKIE_SYNC_RETRY_COUNT = 8
-        const val COOKIE_SYNC_RETRY_DELAY_MS = 120L
-        const val ORIGIN = "https://u.bjmania.com"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,6 +73,7 @@ class BjmLoginActivity : ComponentActivity() {
         title = "登录 BJMANIA"
         bjmClient = BjmClient(this)
         sessionManager = BjmSessionManager.getInstance(this)
+        loginToken = sessionManager.beginLoginActivity()
         BjmAuthDiagnostics.cookies("login_created")
 
         val cookies = CookieManager.getInstance()
@@ -112,23 +112,13 @@ class BjmLoginActivity : ComponentActivity() {
             }
         }
         probeExecutor.execute {
-            val restored = runCatching { bjmClient.probeAuthMe().user }.getOrNull()
+            val restored = runCatching { bjmClient.probeAuthMe(loginToken = loginToken).user }.getOrNull()
             BjmAuthDiagnostics.event("login_restore authenticated=${restored != null}")
             runOnUiThread {
                 if (destroyed || loginCompleted) return@runOnUiThread
                 if (restored != null) completeLogin(restored) else webView.loadUrl("https://u.bjmania.com/login")
             }
         }
-    }
-
-    private fun hasWebViewCookies(): Boolean {
-        val cookies = CookieManager.getInstance()
-        cookies.flush()
-        repeat(COOKIE_SYNC_RETRY_COUNT) {
-            if (!cookies.getCookie(ORIGIN).isNullOrBlank()) return true
-            SystemClock.sleep(COOKIE_SYNC_RETRY_DELAY_MS)
-        }
-        return !cookies.getCookie(ORIGIN).isNullOrBlank()
     }
 
     private fun navigateBack() {
@@ -139,9 +129,11 @@ class BjmLoginActivity : ComponentActivity() {
         if (loginCompleted) return
         loginCompleted = true
         handler.removeCallbacks(authPoll)
+        webView.stopLoading()
         CookieManager.getInstance().flush()
         BjmAuthDiagnostics.event("login_completed flushed=true")
         BjmAuthDiagnostics.cookies("login_completed")
+        loginToken?.let(sessionManager::finishLoginActivity)
         // API calls rehydrate from this persistent CookieManager on their worker thread.
         setResult(RESULT_OK, Intent().apply {
             putExtra("id", user.id)
@@ -158,8 +150,10 @@ class BjmLoginActivity : ComponentActivity() {
         probeExecutor.shutdownNow()
         if (::webView.isInitialized) {
             webView.stopLoading()
+            CookieManager.getInstance().flush()
             webView.destroy()
         }
+        loginToken?.let(sessionManager::finishLoginActivity)
         super.onDestroy()
     }
 }

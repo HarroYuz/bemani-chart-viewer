@@ -171,7 +171,7 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
                 val storedHistory = store.loadBjmHistory()
                 val loadedBjmHistory = refreshBjmHistoryReferences(storedHistory, loadedFromDisk.bjmScores)
                 if (loadedBjmHistory != storedHistory) store.saveBjmHistory(loadedBjmHistory)
-                // Startup is entirely local: a failed network check must never erase a session.
+                // Loading saved identity is entirely local; a failed network check never erases it.
                 val authenticatedState = loadedFromDisk
                 withContext(Dispatchers.Main) {
                     appState = authenticatedState
@@ -248,6 +248,18 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
                         needsBootstrap -> syncAllData()
                         automaticSyncTargets.isNotEmpty() -> syncAllData(automatic = true)
                     }
+                    // Recover an interrupted profile save from the existing WebView login without
+                    // forcing a sign-in dialog or restoring a deliberately logged-out account.
+                    if (loaded.bjmUser == null && store.canRestoreBjmIdentity()) {
+                        viewModelScope.launch {
+                            val restored = withContext(Dispatchers.IO) {
+                                if (bjmClient.hasStoredCookies()) bjmClient.probeAuthMe().user else null
+                            }
+                            if (restored != null && appState.bjmUser == null && store.canRestoreBjmIdentity()) {
+                                onLoginCompleted(restored, syncIidx = false, onlyIfMissing = true) {}
+                            }
+                        }
+                    }
                     checkForUpdatesIfDue()
                 }
             } catch (error: Exception) {
@@ -281,20 +293,26 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
         message = error.message ?: "无法打开系统应用"
     }
 
-    fun onLoginCompleted(user: BjmUser, syncIidx: Boolean, onBound: () -> Unit) {
+    fun onLoginCompleted(user: BjmUser, syncIidx: Boolean, onlyIfMissing: Boolean = false, onBound: () -> Unit) {
         viewModelScope.launch {
             // Serialize against startup and manual IIDX sync so neither can restore a previous owner.
             snapshotFlow { !localDataLoading && syncTarget == null }.first { it }
+            if (onlyIfMissing && (appState.bjmUser != null || !store.canRestoreBjmIdentity())) return@launch
             startDataSync(DataSyncTarget.BJM_SCORES) {
                 syncStage = "保存 BJM 账号"
                 val previous = appState.bjmUser?.id ?: store.lastBjmScoreOwner()
-                if (previous != user.id) {
+                val nextHistory = if (previous != user.id) {
                     val oldHistory = bjmHistory
-                    bjmHistory = withContext(Dispatchers.IO) {
+                    withContext(Dispatchers.IO) {
                         if (previous != null) store.saveBjmHistory(oldHistory, previous)
-                        store.setBjmScoresRevision(0L)
                         store.loadBjmHistory(user.id)
                     }
+                } else bjmHistory
+                // The account and owner-bound IIDX snapshot are committed atomically before
+                // another game's score shelf can observe the account.
+                withContext(Dispatchers.IO) { store.saveBjmIdentity(user) }
+                if (previous != user.id) {
+                    bjmHistory = nextHistory
                     bjmScoresLastSyncAt = 0L
                     bjmIndex = bjmIndex.copy(scoresByKey = emptyMap(), scoresRevision = 0L, built = false)
                     appState = appState.copy(bjmScores = emptyList(), bjmSyncedAt = null)
@@ -302,11 +320,11 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
                 appState = appState.copy(bjmUser = user)
                 val state = appState
                 val index = bjmIndex
-                onBound()
                 withContext(Dispatchers.IO) {
                     store.save(state)
                     if (previous != user.id) store.saveBjmIndex(index)
                 }
+                onBound()
                 message = "BJM 登录完成"
                 if (syncIidx) {
                     syncStage = "正在同步 IIDX 成绩表"
@@ -328,15 +346,19 @@ internal class AppViewModel(application: Application) : AndroidViewModel(applica
     }
 
     private fun clearBjmSession(messageText: String) {
-        bjmClient.clearSession()
-        val previousUser = appState.bjmUser
-        val history = bjmHistory
-        val loggedOut = appState.copy(bjmUser = null)
-        appState = loggedOut
-        message = messageText
-        viewModelScope.launch(Dispatchers.IO) {
-            previousUser?.let { store.saveBjmHistory(history, it.id) }
-            store.save(loggedOut)
+        startDataSync(DataSyncTarget.BJM_SCORES) {
+            syncStage = "退出 BJM"
+            val previousUser = appState.bjmUser
+            val history = bjmHistory
+            val loggedOut = appState.copy(bjmUser = null)
+            withContext(Dispatchers.IO) { store.saveBjmIdentity(null) }
+            appState = loggedOut
+            withContext(Dispatchers.IO) {
+                bjmClient.clearSession()
+                previousUser?.let { store.saveBjmHistory(history, it.id) }
+                store.save(loggedOut)
+            }
+            message = messageText
         }
     }
 

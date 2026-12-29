@@ -20,6 +20,8 @@ import com.harroyuz.bemanichartviewer.LibraryModel
 import com.harroyuz.bemanichartviewer.data.Game
 import com.harroyuz.bemanichartviewer.score.*
 import com.harroyuz.iidxchartviewer.app.AppViewModel
+import com.harroyuz.iidxchartviewer.data.remote.bjm.BjmSessionManager
+import com.harroyuz.iidxchartviewer.data.remote.bjm.BjmSessionStatus
 import com.harroyuz.iidxchartviewer.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -38,6 +40,8 @@ internal fun ScoreActions(library: LibraryModel.Library, iidx: AppViewModel) {
     val game = library.type
     val shelf = library.scores
     val user = iidx.appState.bjmUser
+    val session by BjmSessionManager.getInstance(androidx.compose.ui.platform.LocalContext.current).sessionStatus.collectAsState()
+    val needsVerification = session == BjmSessionStatus.NEEDS_VERIFICATION
     var menu by remember { mutableStateOf(false) }
     var importing by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -49,7 +53,7 @@ internal fun ScoreActions(library: LibraryModel.Library, iidx: AppViewModel) {
         date?.let { SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(Date(it)) }
     }
     val source = if (shelf.origin == ScoreOrigin.FILE) "本地文件" else
-        user?.let { "BJM · ${it.name.ifBlank { it.id }}" } ?: "BJM 未登录"
+        user?.let { "BJM · ${it.name.ifBlank { it.id }}${if (needsVerification) "（需验证）" else ""}" } ?: "BJM 未登录"
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             Surface(onClick = { menu = true }, enabled = !busy && shelf.hasFile,
@@ -75,11 +79,11 @@ internal fun ScoreActions(library: LibraryModel.Library, iidx: AppViewModel) {
             Text("导入文件", Modifier.fitLabel())
         }
         FilledTonalButton(onClick = {
-            if (user == null) iidx.openBjmLogin() else shelf.sync()
+            if (user == null || needsVerification) iidx.openBjmLogin() else shelf.sync()
         }, enabled = !busy && !iidx.localDataLoading && (user == null || user.id == shelf.owner),
             modifier = Modifier.widthIn(max = 92.dp), contentPadding = PaddingValues(horizontal = 12.dp),
             colors = ButtonDefaults.filledTonalButtonColors(containerColor = game.accent.copy(.1f), contentColor = game.accent)) {
-            Text(if (user == null) "登录 BJM" else "同步 BJM", Modifier.fitLabel())
+            Text(if (user == null) "登录 BJM" else if (needsVerification) "验证登录" else "同步 BJM", Modifier.fitLabel())
         }
     }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())

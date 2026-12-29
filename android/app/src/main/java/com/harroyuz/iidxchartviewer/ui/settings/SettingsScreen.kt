@@ -22,6 +22,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.harroyuz.bemanichartviewer.BuildConfig
+import com.harroyuz.iidxchartviewer.data.remote.bjm.BjmSessionManager
+import com.harroyuz.iidxchartviewer.data.remote.bjm.BjmSessionStatus
+import com.harroyuz.iidxchartviewer.data.remote.bjm.BjmAuthDiagnostics
 import com.harroyuz.iidxchartviewer.domain.sync.DataSyncTarget
 import com.harroyuz.iidxchartviewer.ui.history.formatBjmHistoryTime
 import com.harroyuz.iidxchartviewer.ui.theme.Background
@@ -74,9 +78,18 @@ internal fun UpdateSettingsScreen(
     onSyncBjmScores: () -> Unit,
     onClearChartCache: () -> Unit,
 ) {
-    val repo = FireNetRepository.get(androidx.compose.ui.platform.LocalContext.current)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val repo = FireNetRepository.get(context)
     val bjmLoggedIn = bjmUser != null
     val syncing = syncTarget != null
+    val session by BjmSessionManager.getInstance(context).sessionStatus.collectAsState()
+    val verifyRequired = session == BjmSessionStatus.NEEDS_VERIFICATION
+    val accountStatus = when (session) {
+        BjmSessionStatus.VALID -> "已验证登录"
+        BjmSessionStatus.NEEDS_VERIFICATION -> "需验证登录，已保留成绩"
+        BjmSessionStatus.TEMPORARY_FAILURE -> "暂时无法验证，已保留账号"
+        BjmSessionStatus.UNVERIFIED -> "已保存账号，尚未验证"
+    }
     var confirmBjmLogout by rememberSaveable { mutableStateOf(false) }
 
     if (confirmBjmLogout && bjmLoggedIn) AlertDialog(
@@ -120,9 +133,17 @@ internal fun UpdateSettingsScreen(
             }
             HorizontalDivider(color = Outline)
             SettingsGroupTitle("账号管理")
-            SettingsActionRow("BJM · 四款游戏共用", subtitle = bjmUser?.let { it.name.ifBlank { it.id } } ?: "未登录",
-                actionLabel = if (bjmLoggedIn) "登出" else "登录", enabled = !syncing,
-                onClick = if (bjmLoggedIn) ({ confirmBjmLogout = true }) else onBjmLogin)
+            SettingsActionRow("BJM · 四款游戏共用", subtitle = bjmUser?.let { "${it.name.ifBlank { it.id }} · $accountStatus" } ?: "未登录",
+                actionLabel = if (bjmLoggedIn) "验证登录" else "登录", enabled = !syncing,
+                onClick = onBjmLogin)
+            if (bjmLoggedIn) SettingsActionRow("退出 BJM", subtitle = "仅主动退出会清除登录 Cookie",
+                actionLabel = "登出", enabled = !syncing, onClick = { confirmBjmLogout = true })
+            SettingsActionRow("BJM 登录诊断", subtitle = "复制本次运行的状态和错误码，不包含账号或 Cookie 值",
+                actionLabel = "复制", enabled = true, onClick = {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("BJM 登录诊断", BjmAuthDiagnostics.report()))
+                    android.widget.Toast.makeText(context, "已复制登录诊断", android.widget.Toast.LENGTH_SHORT).show()
+                })
             FireNetSettings(repo)
             LocalLibraries.current?.let { model ->
                 HorizontalDivider(color = Outline)
@@ -136,10 +157,11 @@ internal fun UpdateSettingsScreen(
                         actionLabel = when {
                             !bjmLoggedIn -> "需登录"
                             shelf.status != null -> "同步中…"
+                            verifyRequired -> "验证登录"
                             else -> "同步"
                         },
                         enabled = bjmLoggedIn && shelf.owner == bjmUser?.id && shelf.status == null,
-                        onClick = shelf::sync,
+                        onClick = if (verifyRequired) onBjmLogin else shelf::sync,
                     )
                 }
             }
@@ -173,10 +195,11 @@ internal fun UpdateSettingsScreen(
                 actionLabel = when {
                     syncTarget == DataSyncTarget.BJM_SCORES -> "同步中…"
                     !bjmLoggedIn -> "需登录"
+                    verifyRequired -> "验证登录"
                     else -> "同步"
                 },
                 enabled = !syncing && bjmLoggedIn,
-                onClick = onSyncBjmScores,
+                onClick = if (verifyRequired) onBjmLogin else onSyncBjmScores,
             )
             SettingsActionRow("Firenet 地力表", lastUpdatedAt = repo.snapshot?.updatedAt ?: 0,
                 actionLabel = if (repo.username == null) "需登录" else "同步", enabled = !repo.busy && repo.username != null,

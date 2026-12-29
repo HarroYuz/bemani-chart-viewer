@@ -34,17 +34,35 @@ class BjmClient(context: Context) {
     }
 
     suspend fun fetchScores(): BjmSyncResult = withContext(Dispatchers.IO) {
-        BjmAuthDiagnostics.event("score_sync start=true")
-        val user = authMe()
-        val decoded = scores.iidxScores()
-        BjmAuthDiagnostics.event("score_sync completed=true status=${decoded.status} count=${decoded.scores.size}")
-        BjmSyncResult(user = user, scores = decoded.scores, status = decoded.status)
+        authenticatedOperation {
+            BjmAuthDiagnostics.event("score_sync start=true")
+            val user = authMe()
+            val decoded = scores.iidxScores()
+            checkAccount(user.id)
+            BjmAuthDiagnostics.event("score_sync completed=true status=${decoded.status} count=${decoded.scores.size}")
+            BjmSyncResult(user = user, scores = decoded.scores, status = decoded.status)
+        }
     }
 
     /** Read the persistent WebView session when authentication is explicitly requested. */
-    fun probeAuthMe(): BjmAuthResult = authMeResult()
+    fun probeAuthMe(recover: Boolean = true, loginToken: Long? = null): BjmAuthResult = sessionManager.withSession {
+        if (sessionManager.allowsProbe(loginToken)) authMeResult(recover)
+        else BjmAuthResult(null, BjmAuthFailure(BjmAuthFailureKind.LOGIN_IN_PROGRESS), 0, 0, false)
+    }
 
-    fun clearSession() = sessionManager.clearAllSession()
+    fun hasStoredCookies(): Boolean = sessionManager.hasWebViewCookies()
+
+    fun clearSession() = sessionManager.withSession { sessionManager.clearAllSession() }
+
+    private fun <T> authenticatedOperation(block: () -> T): T = sessionManager.withSession {
+        if (!sessionManager.allowsScoreRequest()) throw BjmException("正在验证 BJM 登录，请稍后同步")
+        try {
+            block()
+        } catch (error: BjmAuthException) {
+            sessionManager.updateStatus(error.failure.sessionStatus)
+            throw error
+        }
+    }
 
     suspend fun fetchMusicDatabase(): List<BjmMusic> = withContext(Dispatchers.IO) {
         val version = runCatching {
@@ -71,17 +89,19 @@ class BjmClient(context: Context) {
         )
     }
 
-    private fun authMeResult(): BjmAuthResult = performAuthMe().also {
+    private fun authMeResult(recover: Boolean = true): BjmAuthResult = performAuthMe(recover).also {
+        sessionManager.updateStatus(if (it.user != null) BjmSessionStatus.VALID else
+            it.failure?.sessionStatus ?: BjmSessionStatus.TEMPORARY_FAILURE)
         BjmAuthDiagnostics.event("auth_result status=${it.statusCode} cookiePresent=${it.hadCookie} authenticated=${it.user != null} failure=${it.failure?.kind ?: "NONE"}")
     }
 
-    private fun performAuthMe(): BjmAuthResult {
+    private fun performAuthMe(recover: Boolean): BjmAuthResult {
         val response = try {
-            withBjmAuthRecovery(
+            if (recover) withBjmAuthRecovery(
                 request = sessionManager::probeAuthMeWithWebViewCookies,
-                status = { it.statusCode },
+                status = { if (!it.hadCookie || it.loginRedirect) 401 else it.statusCode },
                 refresh = { sessionManager.refreshWebViewCookiesBlocking() },
-            )
+            ) else sessionManager.probeAuthMeWithWebViewCookies()
         } catch (error: IOException) {
             return BjmAuthResult(null, BjmAuthFailure(BjmAuthFailureKind.NETWORK, causeMessage = error.message), 0, 0, false)
         }
@@ -98,7 +118,8 @@ class BjmClient(context: Context) {
         if (!response.success) {
             return BjmAuthResult(
                 user = null,
-                failure = BjmAuthFailure.fromHttpStatus(response.statusCode),
+                failure = if (response.loginRedirect) BjmAuthFailure(BjmAuthFailureKind.LOGIN_REQUIRED, response.statusCode)
+                    else BjmAuthFailure.fromHttpStatus(response.statusCode),
                 statusCode = response.statusCode,
                 cookieLength = response.cookieLength,
                 hadCookie = true,
@@ -138,16 +159,21 @@ class BjmClient(context: Context) {
     internal suspend fun fetchGameScores(
         game: Game, owner: String, progress: (String) -> Unit,
     ): ScoreSnapshot = withContext(Dispatchers.IO) {
-        progress("验证 BJM 账号")
-        fun checkAccount() = require(owner.isNotBlank() && authMe().id == owner) { "BJM 账号已变更，请重新登录" }
-        checkAccount()
-        val snapshot = BjmScores.fetch(game,
-            readAsset = { requestPublic("$musicDatabaseOrigin/mdb/$it") },
-            rpc = scores::call,
-            progress = progress,
-        )
-        checkAccount()
-        snapshot
+        authenticatedOperation {
+            progress("验证 BJM 账号")
+            checkAccount(owner)
+            val snapshot = BjmScores.fetch(game,
+                readAsset = { requestPublic("$musicDatabaseOrigin/mdb/$it") },
+                rpc = scores::call,
+                progress = progress,
+            )
+            checkAccount(owner)
+            snapshot
+        }
+    }
+
+    private fun checkAccount(owner: String) {
+        if (owner.isBlank() || authMe().id != owner) throw BjmAuthException(BjmAuthFailure(BjmAuthFailureKind.ACCOUNT_CHANGED))
     }
 
     private fun requestPublic(url: String): ByteArray {
@@ -179,8 +205,13 @@ data class BjmSyncResult(
 
 enum class BjmAuthFailureKind {
     NO_COOKIE,
+    LOGIN_REQUIRED,
+    ACCOUNT_CHANGED,
+    LOGIN_IN_PROGRESS,
     UNAUTHORIZED,
     FORBIDDEN,
+    GRPC_UNAUTHENTICATED,
+    GRPC_PERMISSION_DENIED,
     SESSION_EXPIRED,
     REDIRECT,
     SERVER_ERROR,
@@ -194,13 +225,27 @@ data class BjmAuthFailure(
     val statusCode: Int = 0,
     val causeMessage: String? = null,
 ) {
+    internal val sessionStatus: BjmSessionStatus
+        get() = when (kind) {
+            BjmAuthFailureKind.NO_COOKIE, BjmAuthFailureKind.LOGIN_REQUIRED, BjmAuthFailureKind.ACCOUNT_CHANGED,
+            BjmAuthFailureKind.UNAUTHORIZED, BjmAuthFailureKind.SESSION_EXPIRED,
+            BjmAuthFailureKind.GRPC_UNAUTHENTICATED ->
+                BjmSessionStatus.NEEDS_VERIFICATION
+            else -> BjmSessionStatus.TEMPORARY_FAILURE
+        }
+
     val userMessage: String
         get() = when (kind) {
-            BjmAuthFailureKind.NO_COOKIE -> "未检测到 BJM 登录 Cookie，请先登录 BJM"
+            BjmAuthFailureKind.NO_COOKIE -> "未检测到 BJM 会话，请验证登录（已保留本地账号及成绩）"
+            BjmAuthFailureKind.LOGIN_REQUIRED -> "BJM 要求重新验证登录（已保留本地账号及成绩）"
+            BjmAuthFailureKind.ACCOUNT_CHANGED -> "BJM 账号已变更，请验证登录（已保留本地成绩）"
+            BjmAuthFailureKind.LOGIN_IN_PROGRESS -> "正在验证 BJM 登录，请稍后重试"
             BjmAuthFailureKind.UNAUTHORIZED -> "BJM 登录态已失效（HTTP 401），请重新登录"
-            BjmAuthFailureKind.FORBIDDEN -> "BJM 拒绝了当前登录态（HTTP 403），请重新登录"
+            BjmAuthFailureKind.FORBIDDEN -> "BJM 拒绝请求（HTTP 403），可验证登录或稍后重试"
+            BjmAuthFailureKind.GRPC_PERMISSION_DENIED -> "BJM 拒绝成绩请求（gRPC 7），可验证登录或稍后重试"
+            BjmAuthFailureKind.GRPC_UNAUTHENTICATED -> "BJM 要求重新验证登录（gRPC 16）"
             BjmAuthFailureKind.SESSION_EXPIRED -> "BJM 会话已过期（HTTP 419），请重新登录"
-            BjmAuthFailureKind.REDIRECT -> "BJM 登录验证被重定向（HTTP $statusCode），请重新登录"
+            BjmAuthFailureKind.REDIRECT -> "BJM 登录验证异常重定向（HTTP $statusCode），请稍后重试"
             BjmAuthFailureKind.SERVER_ERROR -> "BJM 服务器异常（HTTP $statusCode），请稍后重试"
             BjmAuthFailureKind.HTTP_ERROR -> "BJM 登录验证失败（HTTP $statusCode）"
             BjmAuthFailureKind.INVALID_RESPONSE -> "BJM 登录验证响应格式异常，请稍后重试"

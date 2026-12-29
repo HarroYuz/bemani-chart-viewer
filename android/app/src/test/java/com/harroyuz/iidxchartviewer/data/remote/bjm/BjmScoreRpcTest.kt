@@ -24,14 +24,19 @@ class BjmScoreRpcTest {
     private var cookieSyncs = 0
 
     private fun rpc(
-        data: ByteArray = success + trailer(0), grpcStatus: String? = null, check: (Request) -> Int = { 200 },
+        data: ByteArray = success + trailer(0), grpcStatus: String? = null,
+        responseData: (() -> ByteArray)? = null, responseStatus: (() -> String?)? = null,
+        location: String? = null, check: (Request) -> Int = { 200 },
     ): BjmScoreRpc {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             requests++
             val request = chain.request()
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("TEST")
-                .code(check(request)).body(data.toResponseBody())
-                .apply { if (grpcStatus != null) header("grpc-status", grpcStatus) }.build()
+                .code(check(request)).body((responseData?.invoke() ?: data).toResponseBody())
+                .apply {
+                    (if (responseStatus != null) responseStatus() else grpcStatus)?.let { header("grpc-status", it) }
+                    location?.let { header("Location", it) }
+                }.build()
         }.build()
         return BjmScoreRpc(client, { cookieSyncs++ }, { refreshes++ })
     }
@@ -92,14 +97,46 @@ class BjmScoreRpcTest {
         assertEquals(1, refreshes)
     }
 
+    @Test fun grpcAuthenticationTrailerCanRecoverWithoutLoggingOut() {
+        val result = rpc(responseData = { if (requests == 1) trailer(16) else success + trailer(0) }).iidxScores()
+        assertEquals(1, result.scores.size)
+        assertEquals(2, requests)
+        assertEquals(1, refreshes)
+        assertEquals(2, cookieSyncs)
+    }
+
+    @Test fun grpcAuthenticationHeaderRecoveryIsBounded() {
+        val error = assertThrows(BjmAuthException::class.java) {
+            rpc(data = byteArrayOf(), grpcStatus = "16").iidxScores()
+        }
+        assertEquals(BjmAuthFailureKind.GRPC_UNAUTHENTICATED, error.failure.kind)
+        assertEquals(2, requests)
+        assertEquals(1, refreshes)
+    }
+
+    @Test fun loginRedirectCanRecoverWithoutClearingCookie() {
+        val result = rpc(location = "/login") { if (requests == 1) 302 else 200 }.iidxScores()
+        assertEquals(1, result.scores.size)
+        assertEquals(2, requests)
+        assertEquals(1, refreshes)
+    }
+
+    @Test fun unrelatedRedirectDoesNotRefresh() {
+        assertThrows(BjmException::class.java) { rpc(location = "https://example.com/login") { 302 }.iidxScores() }
+        assertEquals(1, requests)
+        assertEquals(0, refreshes)
+    }
+
     @Test fun failedTransportAndEmptyOrTruncatedRepliesNeverReturnASnapshot() {
         val invalid = listOf(byteArrayOf(), trailer(0), trailer(16), success + trailer(7),
             success + trailer(0) + success, success.copyOf(success.size - 1), success + byteArrayOf(0),
             frame(0, byteArrayOf(16, 1)) + trailer(0), frame(0, byteArrayOf(10, 3, 8, 1)) + trailer(0),
             frame(0, byteArrayOf(10, 1, 8)) + trailer(0), frame(1, chart) + trailer(0))
         for (data in invalid) assertThrows(Exception::class.java) { rpc(data).iidxScores() }
-        assertThrows(Exception::class.java) { rpc(grpcStatus = "16").iidxScores() }
-        assertEquals(invalid.size + 1, requests)
+        assertThrows(Exception::class.java) { rpc(data = byteArrayOf(), grpcStatus = "16").iidxScores() }
+        // Two malformed cases are explicit auth failures; retry them once but never accept them.
+        assertEquals(invalid.size + 4, requests)
+        assertEquals(3, refreshes)
     }
 
     @Test fun aBrokenRecordCannotReplaceOrPartiallyUpdateAnExistingScoreList() {

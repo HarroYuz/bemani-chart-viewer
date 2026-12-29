@@ -22,9 +22,8 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-private val drumColors = listOf(0xFFFF68B1, 0xFF65D8FF, 0xFFFF72BD, 0xFFFFD969, 0xFF52BDFF,
-    0xFFB291FF, 0xFF50E49C, 0xFFFF555B, 0xFF5EDDF7).map(::Color)
-private val drumNames = listOf("LC", "HH", "LP", "SN", "HT", "BD", "LT", "FT", "CY")
+private val drumColors = DrumLane.entries.map { Color(it.argb) }
+private val drumNames = DrumLane.entries.map { it.name }
 private val fretColors = listOf(Color(0xFFFF5059), Color(0xFF54E590), Color(0xFF418FFF), Color(0xFFFFD557), Color(0xFFFC70BD))
 private val fretNames = listOf("R", "G", "B", "Y", "P")
 private val buttons = listOf("A", "B", "C", "D")
@@ -63,7 +62,7 @@ internal fun Highway(score: Sequence, style: Style, transport: Transport, option
         fun lane(i: Int) = if (options.mirror) names.lastIndex - i else i
         fun x(i: Int) = left + (lane(i) + .5f) * laneWidth
         fun color(i: Int): Color = when {
-            drum -> if (options.accent && i != 2 && i != 5) drumColors[i].copy(.34f) else drumColors[i]
+            drum -> if (options.accent && !DrumLane.entries[i].pedal) drumColors[i].copy(.34f) else drumColors[i]
             volt -> Color.White
             else -> fretColors[i]
         }
@@ -149,7 +148,7 @@ internal fun Highway(score: Sequence, style: Style, transport: Transport, option
                     chip(hit, left + width * (if (right) .75f else .25f), laneWidth * 1.94f, fx)
                 }
                 else -> for (i in names.indices) {
-                    if (hit.lanes and (1 shl i) == 0 || drum && options.secondary && i != 2 && i != 5) continue
+                    if (hit.lanes and (1 shl i) == 0 || drum && options.secondary && !DrumLane.entries[i].pedal) continue
                     chip(hit, x(i), laneWidth * .92f, color(i))
                 }
             }

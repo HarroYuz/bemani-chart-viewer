@@ -129,6 +129,31 @@ class IidxLocalStore(context: Context) {
 
     fun lastBjmScoreOwner(): String? = preferences.getString("bjm_score_owner", null)
 
+    /** Persist login identity before exposing it to the UI or starting another game's sync.
+     * The previous owner's score snapshot must never be exposed under a newly saved identity. */
+    fun saveBjmIdentity(user: BjmUser?) {
+        val editor = preferences.edit().putBoolean("bjm_explicit_logout", user == null)
+        if (user == null) {
+            editor.remove("bjm_user")
+        } else {
+            require(user.id.isNotBlank())
+            if (lastBjmScoreOwner() != user.id) {
+                editor.putString("bjm_scores", "[]")
+                    .putLong("bjm_synced_at", 0L)
+                    .putLong("bjm_scores_revision", 0L)
+                    .putString("bjm_score_owner", user.id)
+            }
+            editor.putString("bjm_user", JSONObject().apply {
+                put("id", user.id)
+                put("name", user.name)
+                put("email", user.email)
+            }.toString())
+        }
+        check(editor.commit()) { "无法保存 BJM 登录状态，请检查存储空间" }
+    }
+
+    fun canRestoreBjmIdentity(): Boolean = !preferences.getBoolean("bjm_explicit_logout", false)
+
     /**
      * BJM history is intentionally kept outside IidxAppState's best-score
      * record. The current score list may replace old best records, while this

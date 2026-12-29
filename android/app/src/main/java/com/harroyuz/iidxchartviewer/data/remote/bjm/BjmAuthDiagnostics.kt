@@ -7,18 +7,27 @@ import com.harroyuz.bemanichartviewer.BuildConfig
 import okhttp3.Cookie
 import okhttp3.Response
 
-/** Opt in with adb shell setprop log.tag.BjmAuthDiag DEBUG. Never log credentials or response bodies. */
+/** Bounded, redacted diagnostics; optional debug Logcat. Never log credentials or response bodies. */
 internal object BjmAuthDiagnostics {
     private const val TAG = "BjmAuthDiag"
     val enabled: Boolean get() = BuildConfig.DEBUG && Log.isLoggable(TAG, Log.DEBUG)
+    private val recent = ArrayDeque<String>()
 
     // Callers supply only fixed event names, booleans, counts and status codes.
     fun event(message: String) {
+        synchronized(recent) {
+            // Callers supply only fixed labels, status codes, counts and booleans.
+            if (recent.size >= 180) recent.removeFirst()
+            recent.addLast(message.take(240))
+        }
         if (enabled) Log.d(TAG, message)
     }
 
+    fun report(): String = synchronized(recent) {
+        "BJM 登录诊断（当前进程，无账号、Cookie 值或响应正文）\n" + recent.joinToString("\n")
+    }
+
     fun cookies(stage: String) {
-        if (!enabled) return
         runCatching {
             val manager = CookieManager.getInstance()
             val origin = BjmSessionManager.ORIGIN
@@ -38,7 +47,6 @@ internal object BjmAuthDiagnostics {
     }.getOrDefault("UNKNOWN")
 
     fun response(response: Response) {
-        if (!enabled) return
         runCatching {
             var hop: Response? = response
             var depth = 0

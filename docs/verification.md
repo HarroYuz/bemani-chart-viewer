@@ -1,3 +1,18 @@
+# 0.4.2 验证记录
+
+## 鼓谱配色
+
+按 [GITADORA GALAXY WAVE DELTA 官方默认九轨示意图](https://p.eagate.573.jp/game/gfdm/gitadora_galaxywave_delta/p/img/howto/top/howto_game_04.png) 校准显示色。高音桶鼓 HT 为黄绿、低音桶鼓 LT 为红、落地桶鼓 FT 为橙；保留九轨顺序、DTX 通道映射及踏板模式。`DrumPaletteTest` 检查九条轨道、芯片掩码和踏板行为。
+
+## BJM 登录
+
+- 四款游戏共享串行会话，WebView CookieManager 为唯一凭据来源；按 URL 匹配 Cookie 并保存服务器更新，不自动跟随带凭据的重定向。
+- 将登录验证与主动退出分离，账号持久化在绑定前完成；暂时网络/权限异常保留已保存账号及成绩。登录页面活动时暂停其它游戏的成绩同步。
+- 新增脱敏诊断及有限次数恢复。`BjmSessionTest` 与 `BjmScoreRpcTest` 覆盖会话锁、Activity guard、HTTP 重定向、gRPC 状态及一次重试等。
+- Android SDK 36 / Gradle 8.13 / JDK 21，`:app:testDebugUnitTest :app:assembleRelease` 构建成功，292 项单元测试通过，0 失败，release vital lint 通过。包名、签名证书与 v0.4.1 一致（versionCode 6）。本次未使用真实 BJM 账号，记住登录的实际有效期和手机端跨游戏同步仍待实测。
+
+---
+
 # 0.4.1 验证记录
 
 2026-12-24 使用 Android 36.1 临时模拟器和合成成绩检查升级、展示和切换难度。没有使用真实 BJM 账号。
