@@ -20,6 +20,7 @@ import com.harroyuz.bemanichartviewer.data.Music
 import com.harroyuz.bemanichartviewer.data.AudioFiles
 import com.harroyuz.bemanichartviewer.data.audioId
 import com.harroyuz.bemanichartviewer.data.musicUrl
+import com.harroyuz.bemanichartviewer.data.focusCurrentInstrument
 import com.harroyuz.bemanichartviewer.data.isMix
 import com.harroyuz.bemanichartviewer.data.preferenceKey
 import kotlinx.coroutines.CancellationException
@@ -76,9 +77,10 @@ internal class Transport(
     private val links = context.getSharedPreferences("music-sources", 0)
     private fun custom(url: String, backing: Boolean, adjustment: Int): Music.Link {
         val keys = choices.filterIsInstance<Music.Instrument>().firstOrNull()
-        val ensemble = choices.filterIsInstance<Music.Ensemble>().firstOrNull()
+        val ensemble = choices.filterIsInstance<Music.Ensemble>().firstOrNull { it.id == keys?.id }
         return Music.Link(url, backing && keys != null, keys?.startMs ?: 0, keys?.id,
-            if (ensemble == null) keys?.style else null, adjustment.coerceIn(-10000, 10000))
+            if (ensemble == null) keys?.style else null, adjustment.coerceIn(-10000, 10000),
+            focus = ensemble?.focus)
     }
     private val resolver = context.applicationContext.contentResolver
     var recording by mutableStateOf(links.getString("video-$songKey", null)?.let(VideoLinks::parse))
@@ -522,7 +524,7 @@ internal fun rememberTransport(
 ): Transport {
     val context = LocalContext.current
     val transport = remember(chart, choices, context, songKey) {
-        Transport(context, start, duration, choices, initialPosition, songKey, title)
+        Transport(context, start, duration, focusCurrentInstrument(choices), initialPosition, songKey, title)
     }
     val music = transport.music
     val lifecycle = LocalLifecycleOwner.current.lifecycle

@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.harroyuz.ddrchartviewer.domain.*
 import java.util.Locale
+import com.harroyuz.bemanichartviewer.player.SharedPlayerConfig
+import com.harroyuz.bemanichartviewer.player.SharedPlayerChoice
 
 internal fun PlayerSettings.speedLabel(): String = if (speedMode == SpeedMode.REAL_SPEED) "Real Speed $realSpeed" else "Speed Rate ${String.format(Locale.ROOT, "%.2f", speed)}×"
 internal fun PlayerSettings.summary(mode: PlayMode): String = buildList {
@@ -36,15 +38,9 @@ internal fun PlayerConfigPanel(
     onRotaryMove: (Offset) -> Unit, onRotaryEnd: () -> Unit, modifier: Modifier = Modifier,
 ) {
     val useRealSpeed = settings.speedMode == SpeedMode.REAL_SPEED
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-        .background(MaterialTheme.colorScheme.surface).border(1.dp, Outline, RoundedCornerShape(10.dp))) {
-        Row(Modifier.fillMaxWidth().clickable { onExpanded(!expanded) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            AutoScrollingText(if (expanded) "播放器配置" else settings.summary(mode), color = if (expanded) Ink else Muted,
-                fontSize = 11.sp, modifier = Modifier.weight(1f))
-            AutoScrollingText(if (expanded) "收起 ▼" else "设置 ▲", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp))
-        }
-        AnimatedVisibility(expanded) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp)) {
+    SharedPlayerConfig(settings.summary(mode), expanded, onExpanded, modifier) {
+        Text("静音预览 · 长按数值旋转调节", color = Muted, fontSize = 10.sp,
+            modifier = Modifier.padding(bottom = 4.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Choice("Real Speed", useRealSpeed) { onChange(settings.copy(speedMode = SpeedMode.REAL_SPEED)) }
                     Spacer(Modifier.width(4.dp))
@@ -83,11 +79,9 @@ internal fun PlayerConfigPanel(
                     Choice("REVERSE", settings.reverse) { onChange(settings.copy(reverse = !settings.reverse)) }
                     if (mode == PlayMode.DP) Choice("FLIP", settings.flip) { onChange(settings.copy(flip = !settings.flip)) }
                 }
-            }
-        }
     }
 }
 
-@Composable private fun Choice(label: String, selected: Boolean, action: () -> Unit) {
-    FilterChip(selected, action, { AutoScrollingText(label, fontSize = 11.sp, fontWeight = FontWeight.Bold) })
-}
+@Composable
+private fun Choice(label: String, selected: Boolean, action: () -> Unit) =
+    SharedPlayerChoice(label, selected, action)

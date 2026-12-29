@@ -33,7 +33,7 @@ private val red = Color(0xFFFF4189)
 
 @Composable
 internal fun Highway(score: Sequence, style: Style, transport: Transport, options: ViewOptions,
-                     speed: Double, upward: Boolean, modifier: Modifier) {
+                     speed: Double, upward: Boolean, modifier: Modifier, calibrationHeightPx: Float? = null) {
     val volt = style == Style.VOLTEX
     val drum = style == Style.DRUM
     val strings = !volt && !drum
@@ -52,7 +52,7 @@ internal fun Highway(score: Sequence, style: Style, transport: Transport, option
         val position = transport.position
         val beat = score.clock.beatAt(position)
         val rail = if (upward) size.height * .12f else size.height * .88f
-        val scale = (size.height * .85f * speed / 6).toFloat()
+        val scale = ((calibrationHeightPx ?: size.height) * .85f * speed / 6).toFloat().coerceAtLeast(.001f)
         val direction = if (upward) 1 else -1
         val maxBeat = beat + size.height / scale
         val width = min(size.width * (if (volt) .56f else if (strings) .78f else .92f), 520.dp.toPx())
@@ -77,17 +77,17 @@ internal fun Highway(score: Sequence, style: Style, transport: Transport, option
             drawLine(Color.White.copy(alpha = if (i == 0 || i == names.size) .48f else .14f),
                 Offset(edge, 0f), Offset(edge, size.height), 1.dp.toPx())
         }
-        paint.textSize = 10.dp.toPx()
+        paint.textSize = min(10.dp.toPx(), left * .65f).coerceAtLeast(1f)
         paint.color = 0xFFA8B1CB.toInt()
         for (i in score.barAt(beat)..score.bars.lastIndex) {
             val bar = score.bars[i]
             if (bar > maxBeat) break
             val by = y(bar)
-            drawLine(Color(0xFF737B97), Offset(left, by), Offset(left + width, by), 1.dp.toPx())
-            if (!drum) drawContext.canvas.nativeCanvas.drawText((i + 1).toString(), left / 2, by - 3.dp.toPx(), paint)
+            if (options.showBars) drawLine(Color(0xFF737B97), Offset(left, by), Offset(left + width, by), 1.dp.toPx())
+            if (options.showMeasures) drawContext.canvas.nativeCanvas.drawText((i + 1).toString(), left / 2, by - 3.dp.toPx(), paint)
             val end = score.bars.getOrNull(i + 1) ?: score.end
             var b = bar + 1
-            while (b < end - .0001 && b < maxBeat) {
+            while (options.showBars && b < end - .0001 && b < maxBeat) {
                 val grid = y(b)
                 drawLine(Color.White.copy(.11f), Offset(left, grid), Offset(left + width, grid), 1f)
                 b++

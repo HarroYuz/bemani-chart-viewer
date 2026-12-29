@@ -1,6 +1,14 @@
 package com.harroyuz.bemanichartviewer.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,11 +17,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -28,7 +34,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -38,12 +43,14 @@ import com.harroyuz.bemanichartviewer.data.*
 import com.harroyuz.bemanichartviewer.score.*
 import com.harroyuz.ddrchartviewer.ui.AutoScrollingText
 import com.harroyuz.ddrchartviewer.ui.Jacket
+import com.harroyuz.iidxchartviewer.ui.catalog.FilterSummaryRow
+import com.harroyuz.iidxchartviewer.ui.catalog.FunnelIcon
 import com.harroyuz.iidxchartviewer.ui.components.FavoriteButton
 import com.harroyuz.iidxchartviewer.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
+internal fun Browser(library: LibraryModel.Library, store: LibraryStore, visualEffectsDisabled: Boolean = false) {
     val game = library.type
     val style = library.style
     val local = rememberLocalMusic(game, style)
@@ -53,7 +60,7 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
     val focus = LocalFocusManager.current
     var query by rememberSaveable { mutableStateOf("") }
     var filters by rememberSaveable { mutableStateOf(Filters()) }
-    var filtering by remember { mutableStateOf(false) }
+    var filtering by rememberSaveable { mutableStateOf(false) }
     var order by rememberSaveable { mutableStateOf(Order.TITLE) }
     var descending by rememberSaveable { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
@@ -68,7 +75,14 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
         focus.clearFocus()
         resetScroll()
     }
-    BackHandler(query.isNotEmpty()) { query = ""; resetScroll() }
+    fun resetFilters() {
+        filters = Filters()
+        resetScroll()
+    }
+    BackHandler(filtering || query.isNotEmpty()) {
+        if (filtering) filtering = false
+        else { query = ""; resetScroll() }
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         ScoreHeader("曲库") {
             if (game == Game.SDVX) Text("SOUND VOLTEX", Modifier.widthIn(max = 150.dp).fitLabel(),
@@ -82,19 +96,23 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
                 Text("↻", color = if (library.status == null) game.accent else Muted, fontSize = 23.sp)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(query, { query = it; resetScroll() }, singleLine = true,
                 modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium,
-                placeholder = { Text("搜索曲名、曲师", Modifier.fitLabel(), fontSize = 14.sp) },
+                placeholder = { Text("搜索曲名、曲师", color = Muted) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                trailingIcon = if (query.isEmpty()) null else { {
-                    IconButton({ query = ""; resetScroll() }) { Text("×", fontSize = 22.sp) }
-                } })
-            FilledTonalButton({ focus.clearFocus(); filtering = true }, enabled = source != null,
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = game.accent.copy(.1f), contentColor = game.accent),
-                contentPadding = PaddingValues(horizontal = 14.dp), shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.height(52.dp)) { Text(if (filters == Filters()) "筛选" else "已筛选") }
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton({ query = ""; resetScroll() }) { Text("×", color = Muted, fontSize = 20.sp) }
+                    }
+                })
+            IconButton(onClick = { focus.clearFocus(); filtering = !filtering }, enabled = source != null,
+                modifier = Modifier.semantics {
+                    contentDescription = if (filtering) "收起曲库筛选" else "展开曲库筛选"
+                }) {
+                FunnelIcon(if (source != null && (filtering || filters != Filters())) game.accent else Muted)
+            }
         }
         library.status?.let {
             Spacer(Modifier.height(6.dp))
@@ -111,6 +129,21 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
                 Text(library.status ?: "暂无本地曲库", color = Muted)
             }
             return@Column
+        }
+        FilterSummaryRow(
+            browserFilterSummary(filters), filtering, ::resetFilters, horizontalPadding = 0.dp,
+        )
+        AnimatedVisibility(
+            visible = filtering,
+            enter = if (visualEffectsDisabled) EnterTransition.None else
+                expandVertically(tween(180), expandFrom = Alignment.Top) + fadeIn(tween(120)),
+            exit = if (visualEffectsDisabled) ExitTransition.None else
+                shrinkVertically(tween(180), shrinkTowards = Alignment.Top) + fadeOut(tween(100)),
+        ) {
+            BrowserFilters(game, catalog, filters, board != null) {
+                filters = it
+                resetScroll()
+            }
         }
         Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             AutoScrollingText(library.status ?: "${results.size} 首  ·  ${game.source}", modifier = Modifier.weight(1f),
@@ -148,25 +181,7 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore) {
             }
         }
     }
-    if (filtering) {
-        ModalBottomSheet(onDismissRequest = { filtering = false }, sheetState = rememberModalBottomSheetState(true),
-            containerColor = CardSurface) {
-            var draft by remember { mutableStateOf(filters) }
-            val count = remember(draft, style, source, query, local, board) {
-                browse(catalog, style, query, draft, library.stars, order, descending, local, board).size
-            }
-            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${game.title}  ·  筛选", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                TextButton({ draft = Filters() }) { Text("重置") }
-            }
-            FilterBody(game, catalog, draft, board != null, Modifier.weight(1f, fill = false)) { draft = it }
-            Button({
-                filters = draft
-                filtering = false
-                resetScroll()
-            }, Modifier.fillMaxWidth().padding(16.dp).height(48.dp)) { Text("查看 $count 首曲目") }
-        }
-    }
+
 }
 
 @Composable
@@ -279,73 +294,4 @@ internal fun Grades(sheets: List<Sheet>, selected: Sheet?, scores: Map<Sheet, Re
             }
         }
     }
-}
-
-private fun <T> List<T>.toggle(item: T) = if (item in this) this - item else this + item
-
-@Composable
-private fun FilterBody(game: Game, catalog: List<Track>, f: Filters, hasScores: Boolean, modifier: Modifier, change: (Filters) -> Unit) {
-    val sheets = remember(catalog) { catalog.flatMap { it.sheets } }
-    val levels = remember(sheets) { sheets.filter { it.level > 0 }.map { it.level / 100 }.distinct().sorted() }
-    val versions = remember(catalog) { catalog.sortedByDescending { it.versionOrder }.map { it.version }.distinct() }
-    val grades = remember(sheets) {
-        val order = when (game) {
-            Game.DDR -> listOf("BEG", "BAS", "DIF", "EXP", "CHA")
-            Game.GTDR -> listOf("NOV", "BSC", "ADV", "EXT", "MAS")
-            else -> listOf("NOV", "ADV", "EXH", "MXM", "INF", "GRV", "HVN", "VVD", "XCD", "NBL", "ULT")
-        }
-        sheets.map { it.label }.distinct().sortedBy { order.indexOf(it) }
-    }
-    val fractions = remember(sheets) { sheets.map { it.fraction }.distinct().sorted() }
-    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
-        Group("曲目") {
-            Chip("已收藏", f.favorites) { change(f.copy(favorites = !f.favorites)) }
-            if (game != Game.SDVX) {
-                val tags = if (game == Game.DDR) listOf("稼动中", "删除曲") else listOf("通常曲", "长曲")
-                tags.forEach { tag -> Chip(tag, f.tag == tag) { change(f.copy(tag = if (tag == f.tag) "" else tag)) } }
-            }
-        }
-        if (hasScores || f.play != PlayFilter.ALL) Group("成绩") {
-            PlayFilter.entries.forEach { option ->
-                Chip(option.label, option == f.play) { change(f.copy(play = option)) }
-            }
-        }
-        Group("音乐") {
-            MusicFilter.entries.forEach { option ->
-                Chip(option.label, f.music == option) { change(f.copy(music = option)) }
-            }
-        }
-        Group("难度") {
-            grades.forEach { g -> Chip(g, g in f.difficulties) { change(f.copy(difficulties = f.difficulties.toggle(g))) } }
-        }
-        Group("等级") {
-            levels.forEach { n ->
-                Chip(if (game == Game.GTDR) "$n.xx" else "$n", n in f.levels) { change(f.copy(levels = f.levels.toggle(n))) }
-            }
-        }
-        if (game == Game.DDR) Group("参考定数 · 小数部分") {
-            fractions.forEach { n -> Chip(n, n in f.fractions) { change(f.copy(fractions = f.fractions.toggle(n))) } }
-        }
-        if (game == Game.SDVX) Group("雷达最高项") {
-            Catalogs.radar.map { it.uppercase() }.forEach { axis ->
-                Chip(axis, f.peak == axis) { change(f.copy(peak = if (axis == f.peak) "" else axis)) }
-            }
-        }
-        Group("版本") {
-            versions.forEach { v -> Chip(v, v in f.versions) { change(f.copy(versions = f.versions.toggle(v))) } }
-        }
-    }
-}
-
-@Composable
-private fun Group(title: String, body: @Composable () -> Unit) {
-    Text(title, color = Ink, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { body() }
-}
-
-@Composable
-private fun Chip(label: String, active: Boolean, onClick: () -> Unit) {
-    val primary = MaterialTheme.colorScheme.primary
-    FilterChip(active, onClick, { Text(label, fontSize = 12.sp) },
-        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = primary, selectedLabelColor = Color.White))
 }

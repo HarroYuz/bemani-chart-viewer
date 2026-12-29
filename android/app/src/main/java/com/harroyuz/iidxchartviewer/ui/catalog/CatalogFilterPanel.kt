@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.harroyuz.iidxchartviewer.domain.catalog.CatalogVersionOption
@@ -222,19 +223,22 @@ private fun <T> FilterChoiceRow(
 }
 
 @Composable
-private fun <T> FilterGrid(
+internal fun <T> FilterGrid(
     items: List<T>,
     columns: Int,
     isSelected: (T) -> Boolean,
     onToggle: (T) -> Unit,
     modifier: Modifier = Modifier,
+    accent: Color = Purple,
+    scroll: Boolean = true,
     label: (T) -> String,
 ) {
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.fillMaxWidth().then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
         items.chunked(columns).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { item ->
-                    CompactFilterChoice(label(item), isSelected(item), { onToggle(item) }, Modifier.weight(1f))
+                    CompactFilterChoice(label(item), isSelected(item), { onToggle(item) }, Modifier.weight(1f), accent)
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -243,27 +247,27 @@ private fun <T> FilterGrid(
 }
 
 @Composable
-private fun CompactFilterChoice(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun CompactFilterChoice(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, accent: Color = Purple) {
     val shape = RoundedCornerShape(8.dp)
     Box(
         modifier.height(32.dp).clip(shape)
             .background(if (selected) Panel else androidx.compose.ui.graphics.Color.Transparent)
-            .border(1.dp, if (selected) Purple.copy(alpha = .6f) else Outline, shape)
+            .border(1.dp, if (selected) accent.copy(alpha = .6f) else Outline, shape)
             .toggleable(value = selected, role = Role.Checkbox, onValueChange = { onClick() })
             .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (selected) Purple else Ink, fontSize = 11.sp,
+        Text(text, color = if (selected) accent else Ink, fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun FilterExpansionButton(title: String, summary: String, expanded: Boolean, onClick: () -> Unit, modifier: Modifier) {
+internal fun FilterExpansionButton(title: String, summary: String, expanded: Boolean, onClick: () -> Unit, modifier: Modifier, accent: Color = Purple) {
     val shape = RoundedCornerShape(8.dp)
     Row(
-        modifier.height(32.dp).clip(shape).border(1.dp, if (expanded) Purple else Outline, shape)
+        modifier.height(32.dp).clip(shape).border(1.dp, if (expanded) accent else Outline, shape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "${if (expanded) "收起" else "展开"}${title}筛选" }
             .padding(horizontal = 8.dp),
@@ -275,9 +279,9 @@ private fun FilterExpansionButton(title: String, summary: String, expanded: Bool
 }
 
 @Composable
-internal fun FilterSummaryRow(summary: String, expanded: Boolean, onReset: () -> Unit) {
+internal fun FilterSummaryRow(summary: String, expanded: Boolean, onReset: () -> Unit, horizontalPadding: Dp = 18.dp) {
     if (!expanded && summary.isBlank()) return
-    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("已筛选：${summary.ifBlank { "无" }}", color = Muted, fontSize = 10.sp,
             modifier = Modifier.weight(1f))
@@ -289,7 +293,7 @@ internal fun FilterSummaryRow(summary: String, expanded: Boolean, onReset: () ->
 }
 
 @Composable
-private fun FilterResetButton(text: String, onClick: () -> Unit) {
+internal fun FilterResetButton(text: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(8.dp)
     Box(Modifier.height(32.dp).clip(shape)
         .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),

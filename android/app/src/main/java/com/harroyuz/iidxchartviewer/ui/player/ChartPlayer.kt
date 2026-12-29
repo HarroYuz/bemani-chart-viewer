@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import com.harroyuz.bemanichartviewer.player.MusicButton
 import com.harroyuz.bemanichartviewer.player.MusicStatus
 import com.harroyuz.bemanichartviewer.player.rememberTransport
+import com.harroyuz.bemanichartviewer.player.ScreenAwakeWhilePlaying
 import com.harroyuz.bemanichartviewer.data.MusicIndex
 import com.harroyuz.bemanichartviewer.data.Game
 import androidx.compose.runtime.derivedStateOf
@@ -174,6 +175,7 @@ internal fun ChartPlayer(
     val t = rememberTransport(data, data.secondsAtBeat(duration).toDouble(), choices, "IIDX-$key", title = data.chart.title) {
         data.notes.map { (data.noteStartSeconds(it) * 1000f).roundToInt() }.toIntArray()
     }
+    ScreenAwakeWhilePlaying(t.playing)
     val currentBeatState = remember(data, t) {
         derivedStateOf { data.beatAtSeconds(t.position.toFloat()).coerceIn(0f, duration) }
     }

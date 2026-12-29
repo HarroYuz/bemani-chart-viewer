@@ -129,10 +129,10 @@ internal fun Root(iidx: AppViewModel, model: LibraryModel) {
                             }
                             LaunchedEffect(game) { library.refresh(force = false) }
                             val pages = rememberSaveableStateHolder()
-                            if (selected != null) PlayerPage(library, model.store, selected.first, selected.second)
+                            if (selected != null) PlayerPage(library, model.store, selected.first, selected.second, iidx.visualEffectsDisabled)
                             else pages.SaveableStateProvider(destination.name) {
                                 when (destination) {
-                                    AppDestination.CATALOG -> Browser(library, model.store)
+                                    AppDestination.CATALOG -> Browser(library, model.store, iidx.visualEffectsDisabled)
                                     AppDestination.HISTORY -> ScorePage(library, model.store, iidx)
                                     AppDestination.BEST -> BestPage(library, model.store, iidx)
                                     AppDestination.RADAR -> VoltexRadarPage(library, model.store, iidx)

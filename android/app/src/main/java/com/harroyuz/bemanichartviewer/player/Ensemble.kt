@@ -5,6 +5,7 @@ import android.media.MediaCodec
 import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import com.harroyuz.bemanichartviewer.data.Game
 import com.harroyuz.bemanichartviewer.data.Music
 import com.harroyuz.bemanichartviewer.data.Style
 import com.harroyuz.bemanichartviewer.data.AudioFiles
@@ -23,7 +24,15 @@ import kotlin.math.abs
  * Interleaved 48 kHz stereo in one-second blocks. Each part starts at sample zero.
  * Mix into the same blocks, so decoding another part does not allocate another whole song.
  */
-internal class BandMix {
+internal class BandMix(focus: Style? = null) {
+    // Either three equal thirds, or 70% foreground + 15% for each other instrument.
+    // The focused part gains ~6.4 dB versus the old mix and ~13.4 dB versus each
+    // background stem. The weights sum to one so even full-scale in-phase PCM
+    // cannot clip; no extra PCM buffers or destructive limiting are needed.
+    private val foreground = focus?.let {
+        Game.GTDR.modes.indexOf(it).also { index -> require(index >= 0) }
+    }
+
     private val blocks = ArrayList<ByteArray>()
     private var samples = 0
     private var parts = 0
@@ -44,7 +53,10 @@ internal class BandMix {
             val start = cursor % BLOCK
             val finish = minOf(BLOCK, start + input.remaining())
             for (i in start until finish) {
-                output.put(i, (output.get(i) + input.get() / 3).toShort())
+                val value = input.get().toInt()
+                val weighted = if (foreground == null) value / 3
+                    else value * (if (parts == foreground) 14 else 3) / 20
+                output.put(i, (output.get(i) + weighted).toShort())
             }
             cursor += finish - start
         }
@@ -118,9 +130,9 @@ internal class WaveSource(private val wave: Wave) : MediaDataSource() {
 }
 
 /** Decode each part once, then feed a single seekable PCM stream to Android. */
-private suspend fun ensemble(id: String, localOnly: Boolean): Wave = withContext(Dispatchers.Default) {
-    val mix = BandMix()
-    val requests = listOf(Style.DRUM, Style.GUITAR, Style.BASS).map { style ->
+private suspend fun ensemble(id: String, localOnly: Boolean, focus: Style?): Wave = withContext(Dispatchers.Default) {
+    val mix = BandMix(focus)
+    val requests = Game.GTDR.modes.map { style ->
         async { AudioFiles.instrument(id, style, localOnly) }
     }
     for (request in requests) {
@@ -170,6 +182,9 @@ internal suspend fun overlay(keys: Wave, backing: Wave, offsetMs: Int): Wave {
     return out.wave()
 }
 
+/** A focused PCM mix is distinct from another instrument's mix, but raw key caches are shared. */
+internal val Music.Ensemble.waveKey get() = "keys-$id" + (focus?.let { "-${it.code}" } ?: "")
+
 /** Keep only the last decoded public track, independent of difficulty and timing offset. */
 internal object RecentWave {
     @Volatile private var recent: Pair<String, Wave>? = null
@@ -177,13 +192,13 @@ internal object RecentWave {
     fun clear() { recent = null }
     fun size() = recent?.second?.length?.toLong() ?: 0L
     fun forgetKeys(id: String?) {
-        if (recent?.first?.let { it.startsWith("keys-") && (id == null || it == "keys-$id") } == true) clear()
+        if (recent?.first?.let { it.startsWith("keys-") && (id == null || it == "keys-$id" || it.startsWith("keys-$id-")) } == true) clear()
     }
 
     fun has(cue: Music) = when (cue) {
         is Music.Recording -> recent?.first == cue.url
         is Music.CommunityTrack -> recent?.first == cue.url
-        is Music.Ensemble -> recent?.first == "keys-${cue.id}"
+        is Music.Ensemble -> recent?.first == cue.waveKey
         else -> false
     }
 
@@ -234,7 +249,7 @@ internal suspend fun Music.openAudio(
             is Music.Instrument -> ReadyAudio(AudioBuffer(AudioFiles.instrument(cue.id, cue.style, localOnly)), cue.startMs)
             is Music.Excerpt -> ReadyAudio(AudioBuffer(AudioFiles.excerpt(cue, owner, localOnly)), cue.startMs)
             is Music.Ensemble -> {
-                val wave = RecentWave.get("keys-${cue.id}") { ensemble(cue.id, localOnly) }
+                val wave = RecentWave.get(cue.waveKey) { ensemble(cue.id, localOnly, cue.focus) }
                 ReadyAudio(WaveSource(wave), cue.startMs)
             }
             is Music.Recording -> {
@@ -257,7 +272,7 @@ internal suspend fun Music.openAudio(
                 if (cue.backing) {
                     val wave = decodeCached(cue.url) { asWave(bytes) }
                     val id = requireNotNull(cue.band)
-                    val keys = if (cue.instrument == null) ensemble(id, localOnly)
+                    val keys = if (cue.instrument == null) ensemble(id, localOnly, cue.focus)
                         else asWave(AudioFiles.instrument(id, cue.instrument, localOnly))
                     ReadyAudio(WaveSource(overlay(keys, wave, cue.adjustmentMs)), cue.startMs)
                 } else if (savedStart != null) {

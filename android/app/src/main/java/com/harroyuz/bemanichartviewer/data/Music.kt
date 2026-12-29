@@ -27,17 +27,30 @@ internal sealed interface Music {
     data class Link(
         val url: String, val backing: Boolean, override val startMs: Int = 0,
         val band: String? = null, val instrument: Style? = null, val adjustmentMs: Int = 0,
+        val focus: Style? = null, // A full ensemble may feature the current instrument; not a single stem.
     ) : Music {
         override val label get() = if (backing) "伴奏 + Key 音" else "自选音乐"
     }
     data class Instrument(val id: String, val style: Style, override val startMs: Int) : Music {
         override val label get() = "${style.label}分轨"
     }
-    data class Ensemble(val id: String, override val startMs: Int) : Music {
+    data class Ensemble(val id: String, override val startMs: Int, val focus: Style? = null) : Music {
         override val label get() = "三轨合奏"
     }
     data class Excerpt(val file: String, override val startMs: Int, val lengthMs: Int) : Music {
         override val label get() = "官网试听 ${lengthMs / 1000} 秒"
+    }
+}
+
+/** Only a chart with an actual selected instrument receives a focused ensemble.
+ * Cross-game mappings have no instrument cue and retain the original balanced mix. */
+internal fun focusCurrentInstrument(choices: List<Music>): List<Music> {
+    val instruments = choices.filterIsInstance<Music.Instrument>()
+    return choices.map { cue ->
+        if (cue is Music.Ensemble && cue.focus == null) {
+            val selected = instruments.firstOrNull { it.id == cue.id && it.style in Game.GTDR.modes }
+            cue.copy(focus = selected?.style)
+        } else cue
     }
 }
 

@@ -2,6 +2,8 @@ package com.harroyuz.bemanichartviewer.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,15 +31,23 @@ import com.harroyuz.iidxchartviewer.ui.theme.*
 import kotlinx.coroutines.CancellationException
 
 @Composable
-internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song: Track, sheet: Sheet) {
+internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song: Track, sheet: Sheet,
+                        visualEffectsDisabled: Boolean = false) {
     val game = library.type
     val board = library.scores.board
     val result = board?.linked?.get(sheet.key(song.id))
     val artist = song.artist.ifBlank { song.version }
     var radar by remember(song, sheet) { mutableStateOf(false) }
+    var settingsExpanded by remember(song.id, sheet) { mutableStateOf(false) }
     if (radar) SheetRadarDialog(song, sheet) { radar = false }
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("谱面预览", library::close) {
+        // Same as standalone IIDX: settings preview gets the song-header space, keeping
+        // the live chart and the configuration controls visible together.
+        AnimatedVisibility(visible = !settingsExpanded,
+            enter = if (visualEffectsDisabled) EnterTransition.None else expandVertically(tween(160), expandFrom = Alignment.Top) + fadeIn(tween(120)),
+            exit = if (visualEffectsDisabled) ExitTransition.None else shrinkVertically(tween(160), shrinkTowards = Alignment.Top) + fadeOut(tween(100))) {
+            Column {
+        AppTopBar("谱面浏览", library::close) {
             FavoriteButton(song.id in library.stars, { library.favorite(song.id) })
             if (sheet.radar.size == 6) TextButton({ radar = true }) { Text("谱面雷达") }
             val modes = game.modes.filter { style -> song.sheets.any { it.style == style } }
@@ -69,6 +79,8 @@ internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song
                 AutoScrollingText(sheet.info, color = tint(sheet), fontSize = 11.sp)
             }
         }
+            }
+        }
         key(song.id, sheet) {
             var retry by remember { mutableIntStateOf(0) }
             var data by remember { mutableStateOf<ScoreData?>(null) }
@@ -89,8 +101,8 @@ internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song
                 }
             }
             when (val chart = data) {
-                is Dance -> DancePlayer(chart.chart, song.id, sheet.label)
-                is Sequence -> HighwayPlayer(chart, sheet, song.id, song.title)
+                is Dance -> DancePlayer(chart.chart, song.id, sheet.label) { settingsExpanded = it }
+                is Sequence -> HighwayPlayer(chart, sheet, song.id, song.title) { settingsExpanded = it }
                 null -> Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     if (problem == null) CircularProgressIndicator()

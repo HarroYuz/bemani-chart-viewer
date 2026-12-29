@@ -6,6 +6,13 @@ import androidx.activity.compose.BackHandler
 import com.harroyuz.bemanichartviewer.player.MusicButton
 import com.harroyuz.bemanichartviewer.player.MusicStatus
 import com.harroyuz.bemanichartviewer.player.rememberTransport
+import com.harroyuz.bemanichartviewer.player.ScreenAwakeWhilePlaying
+import com.harroyuz.bemanichartviewer.player.SharedPlayerStats
+import com.harroyuz.bemanichartviewer.player.SharedPlayerTimeline
+import com.harroyuz.bemanichartviewer.player.SharedPlayerKey
+import com.harroyuz.bemanichartviewer.player.playerNoteIndex
+import com.harroyuz.bemanichartviewer.player.danceMeasureAt
+import com.harroyuz.bemanichartviewer.player.danceMeasureCount
 import com.harroyuz.bemanichartviewer.data.Game
 import com.harroyuz.bemanichartviewer.data.MusicIndex
 import androidx.compose.foundation.BorderStroke
@@ -42,12 +49,14 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.harroyuz.ddrchartviewer.data.local.PlayerSettingsCodec
 import com.harroyuz.ddrchartviewer.domain.*
 import java.util.Locale
 import kotlin.math.*
 
-@Composable internal fun DancePlayer(chart: ChartData, songId: String, difficulty: String) {
+@Composable internal fun DancePlayer(chart: ChartData, songId: String, difficulty: String,
+                                     onSettingsExpandedChange: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("dance", 0) }
     val timeline = chart.timeline
@@ -55,9 +64,13 @@ import kotlin.math.*
     val t = rememberTransport(chart, timeline.duration, choices, "DDR-$songId", timeline.start, title = chart.title) {
         chart.notes.map { (timeline.timeAt(it.beat) * 1000).roundToInt() }.toIntArray()
     }
+    ScreenAwakeWhilePlaying(t.playing)
     val position = t.position
+    val noteIndex = remember(chart) { chart.playerNoteIndex() }
+    val totalMeasures = remember(chart) { danceMeasureCount(chart.endBeat) }
     var settings by remember { mutableStateOf(PlayerSettingsCodec.decode(preferences.getString(chart.mode.name, null), null)) }
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var collapsedHeight by remember { mutableStateOf<Dp?>(null) }
     var rotaryKind by remember { mutableStateOf<PlayerNumber?>(null) }
     var rotary by remember { mutableStateOf<RotaryAdjustment?>(null) }
     var rotaryCenter by remember { mutableStateOf(Offset.Zero) }
@@ -69,46 +82,52 @@ import kotlin.math.*
         preferences.edit().putString(chart.mode.name, PlayerSettingsCodec.encode(settings)).apply()
     }
     fun finishRotary() { rotaryKind = null; rotary = null }
-    BackHandler(expanded || rotaryKind != null) {
-        if (rotaryKind != null) finishRotary() else expanded = false
+    fun setExpanded(next: Boolean) {
+        if (!next) finishRotary()
+        t.preview(next)
+        expanded = next
+        onSettingsExpandedChange(next)
     }
+    BackHandler(expanded || rotaryKind != null) {
+        if (rotaryKind != null) finishRotary() else setExpanded(false)
+    }
+    LaunchedEffect(t, expanded) { t.preview(expanded); onSettingsExpandedChange(expanded) }
     Box(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned { rootPosition = it.positionInRoot() }) {
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    val tempo = "%.1f".format(Locale.ROOT, timeline.bpmAt(position))
-                    val bar = (timeline.beatAt(position).coerceAtLeast(0.0) / 4).toInt() + 1
-                    AutoScrollingText("$tempo BPM · 第 $bar 小节", color = Ink, fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold, lineHeight = 17.sp)
-                    Text("${clock(position)} / ${clock(timeline.duration)}", Modifier.fitLabel(),
-                        color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-                }
-                MusicButton(t)
-                TextButton({ t.seek(timeline.start) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(38.dp)) { Text("重置", Modifier.fitLabel(), fontSize = 11.sp) }
-                TextButton({
+                SharedPlayerStats(noteIndex, position, danceMeasureAt(timeline.beatAt(position), totalMeasures),
+                    totalMeasures, modifier = Modifier.weight(1f))
+                if (!expanded) MusicButton(t)
+                SharedPlayerKey("|‹", "上一小节") {
                     val beat = timeline.beatAt(position)
                     val start = floor(beat / 4) * 4
                     t.seek(timeline.timeAt((if (beat <= start + .001) start - 4 else start).coerceAtLeast(0.0)))
-                }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(34.dp).semantics { contentDescription = "上一小节" }) { Text("|‹", fontSize = 18.sp) }
-                TextButton(t::toggle, contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.width(42.dp).semantics { contentDescription = if (t.playing) "暂停" else "播放" }) { Text(if (t.playing) "Ⅱ" else "▶", fontSize = 21.sp) }
-                TextButton({ t.seek(timeline.timeAt(((floor(timeline.beatAt(position) / 4) + 1) * 4).coerceIn(0.0, chart.endBeat))) },
-                    contentPadding = PaddingValues(0.dp), modifier = Modifier.width(34.dp).semantics { contentDescription = "下一小节" }) { Text("›|", fontSize = 18.sp) }
+                }
+                SharedPlayerKey(if (t.playing) "Ⅱ" else "▶", if (t.playing) "暂停" else "播放", true, t::toggle)
+                SharedPlayerKey("›|", "下一小节") {
+                    t.seek(timeline.timeAt(((floor(timeline.beatAt(position) / 4) + 1) * 4).coerceIn(0.0, chart.endBeat)))
+                }
             }
-            MusicStatus(t)
-            Text("${chart.notes.size} 音符 · 拖动谱面定位", Modifier.align(Alignment.End).fitLabel(),
-                color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
-            Slider(value = position.toFloat().coerceIn(timeline.start.toFloat(), timeline.duration.toFloat()), onValueChange = { t.seek(it.toDouble()) },
-                valueRange = timeline.start.toFloat()..timeline.duration.toFloat(), modifier = Modifier.height(32.dp))
+            if (!expanded) MusicStatus(t)
+            SharedPlayerTimeline(position, timeline.start, timeline.duration, timeline.bpmAt(position), t::seek,
+                onReset = { t.seek(timeline.start) })
+            Spacer(Modifier.height(8.dp))
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                // Expanding the panel overlays the field without changing scroll calibration.
-                val available = (maxHeight - 64.dp).coerceAtLeast(1.dp)
+                // Calibrate to the normal configured height; a shortened preview keeps the
+                // receptor and approaching notes visible while the settings occupy the rest.
+                val measuredHeight = maxHeight
+                SideEffect { if (!expanded) collapsedHeight = measuredHeight }
+                val calibrationBudget = if (expanded) minOf(collapsedHeight ?: measuredHeight, measuredHeight) else measuredHeight
+                val available = (calibrationBudget - 46.dp).coerceAtLeast(2.dp)
                 val tail = minOf(44.dp, available / 3)
-                val field = tail + playerFieldHeight((available - tail).value, settings.fieldHeight).dp
-                ChartCanvas(chart, position, settings, Modifier.height(field).fillMaxWidth()) { beatDelta ->
+                val calibrated = tail + playerFieldHeight((available - tail).value, settings.fieldHeight).dp
+                val field = (if (expanded) minOf(calibrated, maxHeight * .46f) else calibrated).coerceAtLeast(1.dp)
+                val calibrationPx = with(density) { calibrated.toPx() }
+                ChartCanvas(chart, position, settings, Modifier.align(Alignment.TopCenter).height(field).fillMaxWidth(),
+                    calibrationHeightPx = calibrationPx) { beatDelta ->
                     t.seek(timeline.timeAt((timeline.beatAt(t.position) + beatDelta).coerceIn(0.0, chart.endBeat)))
                 }
-                PlayerConfigPanel(settings, chart.mode, expanded, { expanded = it }, ::update,
+                PlayerConfigPanel(settings, chart.mode, expanded, ::setExpanded, ::update,
                     onRotaryStart = { kind, point ->
                         rotaryKind = kind; rotaryCenter = point; rotaryPointer = point
                         val useRealSpeed = settings.speedMode == SpeedMode.REAL_SPEED
@@ -131,7 +150,7 @@ import kotlin.math.*
                             })
                         }
                     }, onRotaryEnd = ::finishRotary,
-                    modifier = Modifier.align(Alignment.BottomCenter).heightIn(max = maxHeight * .75f).alpha(if (rotaryKind == null) 1f else 0f))
+                    modifier = Modifier.align(Alignment.BottomCenter).heightIn(max = (maxHeight - field - 4.dp).coerceAtLeast(1.dp)).alpha(if (rotaryKind == null) 1f else 0f))
             }
         }
         if (rotaryKind != null) {
@@ -147,7 +166,7 @@ import kotlin.math.*
 
 @Composable private fun ChartCanvas(
     chart: ChartData, position: Double, settings: PlayerSettings,
-    modifier: Modifier, seek: (Double) -> Unit,
+    modifier: Modifier, calibrationHeightPx: Float? = null, seek: (Double) -> Unit,
 ) {
     val currentSeek by rememberUpdatedState(seek)
     val timeline = chart.timeline
@@ -155,13 +174,14 @@ import kotlin.math.*
     val reverse = settings.reverse
     val chartMaxBpm = remember(chart) { chart.bpms.maxOf { it.value } }
     // Use the leading edge of the arrow as the instant it becomes visible.
-    fun pixelsPerBeat(width: Float, height: Float, margin: Float, density: Float): Float {
+    fun pixelsPerBeat(width: Float, height: Float, density: Float): Float {
         val arrowRadius = playerLaneLayout(width, density, chart.mode).laneWidth * .375f
-        return playerPixelsPerBeat(settings, chartMaxBpm, height - margin + arrowRadius)
+        val calibrated = calibrationHeightPx ?: height
+        val margin = minOf(44f * density, calibrated / 3f)
+        return playerPixelsPerBeat(settings, chartMaxBpm, calibrated - margin + arrowRadius)
     }
-    Canvas(modifier.pointerInput(settings) { detectVerticalDragGestures { change, drag ->
-        val receptorMargin = minOf(44.dp.toPx(), size.height / 3f)
-        val pixels = pixelsPerBeat(size.width.toFloat(), size.height.toFloat(), receptorMargin, density)
+    Canvas(modifier.pointerInput(settings, calibrationHeightPx) { detectVerticalDragGestures { change, drag ->
+        val pixels = pixelsPerBeat(size.width.toFloat(), size.height.toFloat(), density)
         change.consume(); currentSeek((-drag / pixels * if (reverse) -1 else 1).toDouble())
     } }) {
         val lanes = chart.mode.lanes
@@ -172,7 +192,7 @@ import kotlin.math.*
         val margin = minOf(44.dp.toPx(), size.height / 3f)
         val receptor = if (reverse) size.height - margin else margin
         val sign = if (reverse) -1f else 1f
-        val pixels = pixelsPerBeat(size.width, size.height, margin, density)
+        val pixels = pixelsPerBeat(size.width, size.height, density)
         val currentBeat = timeline.beatAt(position)
         fun y(beat: Double): Float = receptor + sign * (beat - currentBeat).toFloat() * pixels
         fun alpha(time: Double) = if (settings.constant) constantAlpha(time - position, settings.constantMs) else 1f

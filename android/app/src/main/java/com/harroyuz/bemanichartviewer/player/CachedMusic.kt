@@ -13,7 +13,7 @@ internal fun cachedMusic(
     is Music.Ensemble, is Music.Instrument -> hasKeys(cue)
     is Music.Link -> hasAudio(cue) && (!cue.backing || cue.band?.let { id ->
         hasKeys(if (cue.instrument != null) Music.Instrument(id, cue.instrument, cue.startMs)
-            else Music.Ensemble(id, cue.startMs))
+            else Music.Ensemble(id, cue.startMs, cue.focus))
     } == true)
     else -> hasAudio(cue)
 }
@@ -31,7 +31,7 @@ internal fun cachedChoices(
     // A partially cleared ensemble can still use the selected instrument together with a local BGM.
     val fallback = custom?.takeIf { it.backing && it.instrument == null }?.let { backing ->
         choices.filterIsInstance<Music.Instrument>().firstOrNull { it.id == backing.band }
-            ?.let { backing.copy(instrument = it.style) }
+            ?.let { backing.copy(instrument = it.style, focus = null) }
     }
     return (listOfNotNull(preferred, custom, fallback) + choices)
         .distinct().filter { it !is Music.Video && available(it) }
