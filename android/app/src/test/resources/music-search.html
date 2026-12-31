@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>BEMANI Charts · 缺整曲检索</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:clamp(16px,4vw,48px);max-width:1140px;font:15px/1.55 system-ui,sans-serif;color:#203443;background:#f2f6f6}
+h1{margin:5px 0 8px;font-size:clamp(24px,4vw,36px);letter-spacing:-.02em}
+small,p{color:#526574}
+p{margin:0 0 20px;font-size:14px}
+header>b,article>b{color:#006b61;font-size:12px;letter-spacing:.08em}
+section{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+input,select,button{font:inherit;padding:10px 14px;background:white;border:1px solid #c6d4d4;color:inherit;border-radius:10px;min-width:0}
+input{flex:2 1 265px}
+select{flex:1 1 auto}
+button{cursor:pointer}
+button[aria-pressed=true]{background:#03665f;border-color:#03665f;color:white}
+button:disabled{cursor:default;opacity:.5}
+nav{display:flex;align-items:center;gap:8px;margin:18px 0 12px}
+nav span{margin-right:auto;font-size:14px}
+article{display:grid;grid-template-columns:75px minmax(0,1.3fr) minmax(0,1fr);gap:8px 14px;align-items:start;background:white;margin:8px 0;padding:18px;border:1px solid #e0e9e9;border-radius:14px;overflow-wrap:anywhere}
+strong{display:block;font-size:16px;line-height:1.35;margin-bottom:3px}
+small{font-size:13px;display:block}
+.links{display:flex;flex-wrap:wrap;gap:6px}
+a{display:inline-block;padding:5px 10px;background:#e2f4ee;color:#005951;border-radius:7px;text-decoration:none;font-size:13px}
+a:hover{text-decoration:underline}
+details{width:100%}
+summary{cursor:pointer;font-size:13px;color:#546674;padding:5px 0}
+details a{background:#f3f5f8;color:#314957;margin-right:4px}
+@media(max-width:660px){article{grid-template-columns:1fr}section:first-of-type button{padding:7px 9px;font-size:14px}nav button{padding:8px}nav span{font-size:13px}}
+</style>
+<header>
+<b>BEMANI CHARTS</b>
+<h1>缺整曲检索</h1>
+<p id="summary"></p>
+</header>
+<section id="games" aria-label="游戏"></section>
+<section>
+<input id="query" type="search" aria-label="搜索" placeholder="曲名、曲师、版本或曲目 ID">
+<select id="type" aria-label="页面类型">
+<option value="">全部页面状态</option>
+<option value="release">有发行页或作者投稿</option>
+<option value="bili">有 B 站页面</option>
+<option value="play">有玩家演示</option>
+<option value="empty">尚无直达页</option>
+</select>
+<select id="backup" aria-label="现有来源">
+<option value="">全部现有来源</option>
+<option value="noYT">无 YouTube 候选</option><option value="yt">有 YouTube 候选</option>
+<option value="keys">有 Key 音或合奏</option><option value="none">无录制和分轨</option>
+</select>
+</section>
+<nav><span id="count" role="status"></span><button id="prev">上一页</button><button id="next">下一页</button></nav>
+<main></main>
+<script type="application/json" id="data">__SONG_DATA__</script>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const rows = JSON.parse($('data').textContent)
+const normalize = s => s.normalize('NFKC').toLowerCase().trim()
+const compact = s => s.toLocaleString('zh-CN')
+const items = document.querySelector('main')
+const size = 40
+let game = '', offset = 0
+for (const r of rows) {
+  r.search = normalize([r.title,r.artist,r.id,r.version].join(' '))
+  r.release = r.pages.some(p => p.release)
+  r.bili = r.pages.some(p => p.url.startsWith('https://www.bilibili.com/'))
+  r.play = r.pages.some(p => !p.release)
+  r.empty = !r.pages.length
+}
+$('summary').textContent = '按游戏和曲目 ID 统计，共 ' + compact(rows.length) + ' 条缺整曲记录，其中 ' +
+ compact(rows.filter(r => !r.empty).length) + ' 条有相关页面。网页仅供核对，地区、剪辑和播放权限可能不同。'
+function node(tag, label) {
+  const el = document.createElement(tag)
+  if (label) el.textContent = label
+  return el
+}
+function link(label, url) {
+  const a = node('a',label+' ↗')
+  a.href = url
+  a.rel = 'noopener noreferrer'
+  a.target = '_blank'
+  return a
+}
+function card(r) {
+  const el = node('article'), info = node('div'), side = node('div')
+  const parts = [r.version,r.id]
+  if (r.youtube) parts.push('YouTube × '+r.youtube)
+  if (r.keys) parts.push(r.keys === 'ensemble' ? '三轨合奏' : 'Key 音')
+  info.append(node('strong',r.title),node('small',r.artist),node('small',parts.filter(Boolean).join(' · ')))
+  side.className = 'links'
+  for (const p of r.pages) side.append(link(p.label,p.url))
+  if (!r.pages.length) side.append(node('small','暂无直达页'))
+  const more = node('details')
+  const series = ({GTDR:'GITADORA',SDVX:'SOUND VOLTEX',IIDX:'beatmania IIDX'})[r.game] || r.game
+  const words = [r.title,r.artist].filter(Boolean).join(' ')
+  more.append(node('summary','按曲名搜索'),
+    link('B 站','https://search.bilibili.com/all?keyword='+encodeURIComponent(series+' '+r.title)),
+    link('网易云','https://music.163.com/#/search/m/?s='+encodeURIComponent(words)+'&type=1'),
+    link('网页','https://www.bing.com/search?q='+encodeURIComponent(words+' '+series+' soundtrack')))
+  side.append(more)
+  el.append(node('b',r.game),info,side)
+  return el
+}
+function render(page = 0) {
+  const q = normalize($('query').value).split(/\s+/)
+  const type = $('type').value, status = $('backup').value
+  const hits = rows.filter(r => (!game || r.game === game) && (!type || r[type]) &&
+    (!status || ({noYT:!r.youtube,yt:r.youtube,keys:r.keys,none:!r.youtube&&!r.keys})[status]) &&
+    q.every(word => r.search.includes(word)))
+  offset = Math.max(0,Math.min(page,Math.floor((hits.length-1)/size)))
+  const first = offset*size
+  $('prev').disabled = !offset
+  $('next').disabled = first+size >= hits.length
+  $('count').textContent = hits.length ? (first+1)+'–'+Math.min(first+size,hits.length)+' / '+compact(hits.length)+' 条' : '没有匹配曲目，请调整条件'
+  for (const b of $('games').children) b.setAttribute('aria-pressed',String(b.dataset.game === game))
+  items.replaceChildren(...hits.slice(first,first+size).map(card))
+}
+for (const value of ['','IIDX','DDR','GTDR','SDVX']) {
+  const button = node('button',value || '全部')
+  button.dataset.game = value
+  button.onclick = () => { game = value; render() }
+  $('games').append(button)
+}
+for (const id of ['query','type','backup']) $(id).oninput = () => render()
+$('prev').onclick = () => render(offset-1)
+$('next').onclick = () => render(offset+1)
+render()
+</script>
+</html>

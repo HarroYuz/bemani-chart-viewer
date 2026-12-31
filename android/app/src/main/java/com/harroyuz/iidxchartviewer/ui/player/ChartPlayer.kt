@@ -163,7 +163,9 @@ internal fun ChartPlayer(
     val totalMeasures = data.measureCount().coerceAtLeast(1)
     val key = remember(data.chart) { MusicIndex.slug(data.chart) ?: data.chart.id }
     val choices = remember(data.chart) { MusicIndex.options(Game.IIDX, key, data.chart.mode + data.chart.difficulty) }
-    val t = rememberTransport(data, data.secondsAtBeat(duration).toDouble(), choices, "IIDX-$key", title = data.chart.title) {
+    val t = rememberTransport(data, data.secondsAtBeat(duration).toDouble(), choices, "IIDX-$key",
+        title = listOf(data.chart.title, data.chart.subtitle).filter { it.isNotBlank() }.joinToString(" "),
+        artist = data.chart.composer) {
         data.notes.map { (data.noteStartSeconds(it) * 1000f).roundToInt() }.toIntArray()
     }
     ScreenAwakeWhilePlaying(t.playing)

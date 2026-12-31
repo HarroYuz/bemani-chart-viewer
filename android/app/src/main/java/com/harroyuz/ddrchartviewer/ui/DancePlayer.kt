@@ -62,7 +62,7 @@ import kotlin.math.*
     val preferences = remember { context.getSharedPreferences("dance", 0) }
     val timeline = chart.timeline
     val choices = remember(songId, chart.mode, difficulty) { MusicIndex.options(Game.DDR, songId, "${chart.mode.name}-$difficulty") }
-    val t = rememberTransport(chart, timeline.duration, choices, "DDR-$songId", timeline.start, title = chart.title) {
+    val t = rememberTransport(chart, timeline.duration, choices, "DDR-$songId", timeline.start, title = chart.title, artist = chart.artist) {
         chart.notes.map { (timeline.timeAt(it.beat) * 1000).roundToInt() }.toIntArray()
     }
     ScreenAwakeWhilePlaying(t.playing)

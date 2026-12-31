@@ -24,8 +24,8 @@ android {
         applicationId = "com.harroyuz.bemanichartviewer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.4.7"
+        versionCode = 12
+        versionName = "0.4.8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -150,5 +150,15 @@ tasks.register<JavaExec>("auditGtdrDifficulty") {
             providers.gradleProperty("higherDtx").get(),
             providers.gradleProperty("toleranceMs").orElse("5").get(),
         )
+    }
+}
+
+// Reproduce the missing full-mix list using local copies of the four public catalogs.
+tasks.register<JavaExec>("auditBgmCoverage") {
+    dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
+    mainClass.set("com.harroyuz.bemanichartviewer.BgmCoverage")
+    doFirst {
+        classpath = tasks.named<Test>("testDebugUnitTest").get().classpath
+        args(providers.gradleProperty("fixtures").get(), providers.gradleProperty("auditOutput").get())
     }
 }

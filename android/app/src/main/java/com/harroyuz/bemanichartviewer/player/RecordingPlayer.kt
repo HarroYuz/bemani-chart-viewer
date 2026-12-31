@@ -37,7 +37,10 @@ internal fun recordingPage(id: String, origin: String, initialMs: Int = 0): Stri
         <!doctype html><html><head>
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <meta name="referrer" content="strict-origin-when-cross-origin">
-        <style>html,body,iframe{width:100%;height:100%;margin:0;border:0;background:#191b24;display:block;overflow:hidden}</style>
+        <style>
+          html,body,iframe{margin:0;border:0;background:#191b24;display:block;overflow:hidden}
+          iframe{position:fixed;inset:0;width:100vw;height:100vh}
+        </style>
         </head><body>
         <iframe id="video" title="YouTube video player" src="$src"
           referrerpolicy="strict-origin-when-cross-origin"
@@ -49,7 +52,7 @@ internal fun recordingPage(id: String, origin: String, initialMs: Int = 0): Stri
           stage=1;
           try {
             p=new YT.Player('video',{
-              events:{onReady:function(){ok=true;stage=2},
+              events:{onReady:function(e){p=e.target;ok=true;stage=2},
               onError:function(e){error=e.data||1},
               onAutoplayBlocked:function(){blocked=true},
               onStateChange:function(e){if(e.data===1) blocked=false}}
@@ -58,11 +61,16 @@ internal fun recordingPage(id: String, origin: String, initialMs: Int = 0): Stri
         }
         function sample(){
           if(!ok) return [error,false,-1,0,0,0,stage,blocked];
-          try { return [error,true,p.getPlayerState(),p.getCurrentTime(),p.getPlaybackRate(),p.getDuration(),stage,blocked]; }
-          catch(e){return [error,false,-1,0,0,0,stage,blocked];}
+          try {
+            var mode=p.getPlayerState(), time=p.getCurrentTime();
+            // An idle iframe can require a tap before it supplies any timing information.
+            if(!Number.isFinite(mode)) mode=-1;
+            if(!Number.isFinite(time) && mode>=0 && mode<=2) return [error,false,-1,0,0,0,stage,blocked];
+            return [error,true,mode,time||0,p.getPlaybackRate(),p.getDuration(),stage,blocked];
+          } catch(e){return [error,false,-1,0,0,0,stage,blocked];}
         }
         </script>
-        <script src="https://www.youtube.com/iframe_api" onerror="error=-1"></script>
+        <script async src="https://www.youtube.com/iframe_api" onerror="error=-1"></script>
         </body></html>
     """.trimIndent()
 }

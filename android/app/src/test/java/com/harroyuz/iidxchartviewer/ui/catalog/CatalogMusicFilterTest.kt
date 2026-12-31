@@ -8,9 +8,9 @@ import org.junit.Test
 class CatalogMusicFilterTest {
     @Test fun expandedMusicGridRetainsEveryFilterWithRoomForFullLabels() {
         val rows = MusicFilter.entries.chunked(CATALOG_MUSIC_FILTER_COLUMNS)
-        assertEquals(3, rows.size)
+        assertEquals(4, rows.size)
         assertTrue(rows.all { it.size <= 2 })
-        assertEquals(listOf("全部", "有在线音乐", "有混音", "有录制", "已缓存"),
+        assertEquals(listOf("全部", "有在线音乐", "有混音", "有录制", "已缓存", "缺整曲", "有原曲页", "有 B 站页"),
             rows.flatten().map { it.label })
         assertEquals(MusicFilter.entries, rows.flatten())
     }

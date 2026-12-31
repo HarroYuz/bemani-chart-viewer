@@ -1,3 +1,29 @@
+# 0.4.8 找歌与视频校时
+
+2027-01-01 核对。曲库按游戏和曲目 ID 计数，同一首歌的不同难度合并，不同游戏及独立版本保留。Textage 只统计有谱面页和稳定编号的曲目，含家用版。各模式显示的曲数会因谱面可用性而不同。
+
+| 游戏 | 全部记录 | 缺整曲 | 有直达页 | 其中有 B 站页 | 还需查找 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| IIDX | 2,750 | 1,246 | 604 | 35 | 642 |
+| DDR | 1,557 | 355 | 143 | 9 | 212 |
+| GTDR | 1,610 | 1,043 | 542 | 7 | 501 |
+| SDVX | 2,394 | 1,743 | 287 | 28 | 1,456 |
+| 合计 | 8,311 | 4,387 | 1,576 | 79 | 2,811 |
+
+- **缺整曲** 按内置混音候选统计，不检查个人设备。4,387 条中有 908 条已有 YouTube 校时候选，1,016 条有 Key 音或合奏，15 条两者兼有。独立伴奏和分轨仍可在 GTDR 叠加。App 的「缺整曲」会扣除已设置整曲自选音源的曲目。
+- **直达页** 按曲名、曲师、别名与版本匹配。1,537 条有发行信息或作者投稿，另 39 条只有 B 站玩家演示。79 条 B 站匹配包括 19 个游戏曲目的作者或厂牌投稿、60 个游戏曲目的玩家演示。不同游戏可能共用同一个页面。未计入通用搜索入口。
+- **地区与版本** 记录了 115 条中国区、1,332 条日本区 Apple Music 匹配，地区跳转、专辑剪辑或账号权限可能影响可用性。还包括 [OTOTOY](https://ototoy.jp/_/default/p/4378789)、[KARENT](https://karent.jp/album/4205)、[COOL&CREATE](https://cool-create.cc/cd/cccd60/)、[hololive](https://hololive.hololivepro.com/music/ghost/)、[Bandcamp](https://tobyfox.bandcamp.com/track/heartache)、Spotify 和 B 站。25 条指向实体原声碟目录，例如 [Dragon Blade，第一碟第 18 轨](https://www.cdjapan.co.jp/product/KOLA-69)。这些是曲目线索，均未逐首验证播放、剪辑长度或校时。
+- **打开方式** 在音源菜单选「找歌」。[页面索引](../android/app/src/main/resources/music/song-pages.tsv)只保存游戏、曲目编号、站点和页面标识符。只有点击后才会打开站点，外部页面不会进入音频下载和缓存。若需要离线联动，可导入有权使用的本地文件。
+- **视频校时** 使用[官方嵌入播放器](https://developers.google.com/youtube/iframe_api_reference)。视频框跟随 Android 容器尺寸。断网、回调失联、加载或播放停滞会撤下故障画面，重试沿用当前位置。暂停或需要轻触播放时可直接操作可见的播放器。
+
+## 离线复核
+
+使用本地曲库快照生成 UTF-8 TSV、JSON 和可检索 HTML。输入目录应包含 Textage 的 `titletbl.js`、`actbl.js`、`cstbl.js`、`cstbl1.js`、`cstbl2.js`、`cltbl.js`、`stepup.js`、`datatbl.js`、`scrlist.js`，以及 `dance.js`、`MDX_mdb_3.bin`、`gtdr.json` 和按 offset 排列的 `voltex.jsonl`。该命令使用 App 的曲库解析和混音判定逻辑。更新曲库后可重新计算缺口，页面索引需单独复核。
+
+```sh
+./gradlew -p android --offline :app:auditBgmCoverage -Pfixtures=/path/to/catalogs -PauditOutput=/path/to/report
+```
+
 # 0.4.5 播放与视频校时
 
 主谱面不再嵌入视频。独立窗口上方显示视频、下方显示可拖动的实际谱面；暂停并选取同一时间点，锁定联动预览，保存当前来源的偏移。本地录屏可提取音轨并缓存，之后在主谱面只播放音轨。YouTube 使用可见的官方嵌入播放器，不提取或缓存其音视频。

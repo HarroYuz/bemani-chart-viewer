@@ -24,6 +24,7 @@ import com.harroyuz.bemanichartviewer.player.CalibrationVideoState
 import com.harroyuz.bemanichartviewer.player.YouTubeCalibration
 import com.harroyuz.bemanichartviewer.data.Music
 import com.harroyuz.bemanichartviewer.player.calibrationWebView
+import com.harroyuz.bemanichartviewer.player.recordingPage
 
 /** Debug-only offline fixture. Upper WebView displays an actual local iframe; lower Canvas
  * deliberately attempts to paint through it and must be clipped by the production viewport. */
@@ -31,6 +32,7 @@ class CalibrationFixtureActivity : ComponentActivity() {
     @Volatile var videoBounds: Rect? = null
     @Volatile var chartBounds: Rect? = null
     @Volatile var frameVisible = false
+    @Volatile var frameSized = false
     internal var liveState: CalibrationVideoState? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,17 +51,28 @@ class CalibrationFixtureActivity : ComponentActivity() {
                             settings.blockNetworkLoads = true
                             webViewClient = object : WebViewClient() {
                                 override fun onPageFinished(view: WebView, url: String) {
-                                    view.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
-                                        override fun onComplete(requestId: Long) { frameVisible = true }
-                                    })
+                                    view.evaluateJavascript("""
+                                        (function() {
+                                            var frame = document.getElementById("video");
+                                            return frame.clientWidth >= 200 && frame.clientHeight >= 200 &&
+                                                Math.abs(frame.clientHeight - window.innerHeight) <= 1;
+                                        })()
+                                    """.trimIndent()) { result ->
+                                        frameSized = result == "true"
+                                        view.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+                                            override fun onComplete(requestId: Long) { frameVisible = true }
+                                        })
+                                    }
                                 }
                             }
-                            loadDataWithBaseURL("https://${context.packageName}/", """
-                              <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-                              <style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block}</style></head>
-                              <body><iframe title="Offline fixture" srcdoc="<body style='margin:0;background:#26b66b;height:100vh'></body>"></iframe></body>
-                              </html>
-                            """.trimIndent(), "text/html", "UTF-8", null)
+                            // Keep the production iframe, CSS and document mode. Replace only the external content.
+                            val origin = "https://${context.packageName}"
+                            val local = recordingPage("SYNTHETIC_1", origin).substringBefore("<script")
+                                .replace(Regex("src=\"[^\"]+\""),
+                                    "srcdoc=\"<body style='margin:0;background:#26b66b;height:100vh'></body>\"") +
+                                "</body></html>"
+                            check("youtube.com" !in local)
+                            loadDataWithBaseURL("$origin/", local, "text/html", "UTF-8", null)
                         }
                     }, modifier = Modifier.fillMaxSize(), onRelease = { it.destroy() })
                 }

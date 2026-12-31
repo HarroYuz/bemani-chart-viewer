@@ -5,6 +5,8 @@ internal data class MusicAvailability(
     val local: Map<String, String> = emptyMap(),
     val custom: Map<String, Boolean> = emptyMap(),
     val videos: Set<String> = emptySet(),
+    val releases: Set<String> = emptySet(),
+    val bilibili: Set<String> = emptySet(),
 ) {
     fun badge(id: String, primary: String?): String? {
         val cached = local[id]
@@ -44,7 +46,7 @@ internal data class MusicAvailability(
                 val source = MusicIndex.options(game, id).firstOrNull(::cached) ?: continue
                 local[id] = source.badge
             }
-            return MusicAvailability(local, custom, videos)
+            return MusicAvailability(local, custom, videos, SongPages.keys(game), SongPages.bilibili(game))
         }
     }
 }

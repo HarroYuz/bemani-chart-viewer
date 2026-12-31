@@ -77,7 +77,7 @@ internal fun timingKey(songKey: String, music: Music?): String {
 internal class Transport(
     context: Context, val start: Double, val duration: Double, val choices: List<Music>,
     initialPosition: Double = start, val songKey: String, val title: String = "",
-    val chartScope: String? = null,
+    val chartScope: String? = null, val artist: String = "",
 ) {
     private val prefs = context.getSharedPreferences("music-trim", 0)
     private val links = context.getSharedPreferences("music-sources", 0)
@@ -221,7 +221,14 @@ internal class Transport(
         private set
     var confident by mutableStateOf(true)
         private set
+    var openSongSearch = false
+        private set
+    fun findSong() {
+        sourceDialog()
+        openSongSearch = true
+    }
     fun sourceDialog() {
+        openSongSearch = false
         interacted = true
         pause()
         showSources = true
@@ -615,11 +622,12 @@ internal class Transport(
 @Composable
 internal fun rememberTransport(
     chart: Any, duration: Double, choices: List<Music>, songKey: String, start: Double = 0.0,
-    initialPosition: Double = start, delayMs: Int? = null, title: String, chartScope: String? = null, notes: () -> IntArray,
+    initialPosition: Double = start, delayMs: Int? = null, title: String, chartScope: String? = null,
+    artist: String = "", notes: () -> IntArray,
 ): Transport {
     val context = LocalContext.current
-    val transport = remember(chart, choices, context, songKey, chartScope) {
-        Transport(context, start, duration, focusCurrentInstrument(choices), initialPosition, songKey, title, chartScope)
+    val transport = remember(chart, choices, context, songKey, chartScope, title, artist) {
+        Transport(context, start, duration, focusCurrentInstrument(choices), initialPosition, songKey, title, chartScope, artist)
     }
     val music = transport.music
     val lifecycle = LocalLifecycleOwner.current.lifecycle

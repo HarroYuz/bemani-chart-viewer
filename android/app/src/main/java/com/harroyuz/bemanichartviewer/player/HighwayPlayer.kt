@@ -54,7 +54,7 @@ internal data class ViewOptions(
 }
 
 @Composable
-internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: String,
+internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: String, artist: String,
                            onSettingsExpandedChange: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
     val mode = sheet.style
@@ -82,7 +82,7 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
         }
     }
     val transport = rememberTransport(score, score.duration, cues, "$game-$id", delayMs = options.delay,
-        title = title, chartScope = chartAudioScope("$game-$id", mode, sheet.code)) {
+        title = title, artist = artist, chartScope = chartAudioScope("$game-$id", mode, sheet.code)) {
         score.hits.map { (score.clock.timeAt(it.beat) * 1000).roundToInt() }.toIntArray()
     }
     ScreenAwakeWhilePlaying(transport.playing)

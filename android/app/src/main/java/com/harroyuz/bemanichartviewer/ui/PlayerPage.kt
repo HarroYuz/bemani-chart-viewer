@@ -112,7 +112,7 @@ internal fun PlayerPage(library: LibraryModel.Library, store: LibraryStore, song
             }
             when (val chart = data) {
                 is Dance -> DancePlayer(chart.chart, song.id, sheet.label) { settingsExpanded = it }
-                is Sequence -> HighwayPlayer(chart, sheet, song.id, song.title) { settingsExpanded = it }
+                is Sequence -> HighwayPlayer(chart, sheet, song.id, song.title, song.artist) { settingsExpanded = it }
                 null -> Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     if (problem == null) CircularProgressIndicator()

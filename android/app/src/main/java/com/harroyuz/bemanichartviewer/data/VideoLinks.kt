@@ -8,7 +8,10 @@ internal object VideoLinks {
     private val time = Regex("""(?:(\d{1,2})h)?(?:(\d{1,3})m)?(?:(\d{1,5})s?)?""")
     private val players = setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com")
     private val noCookie = setOf("youtube-nocookie.com", "www.youtube-nocookie.com")
-    private val networks = setOf("youtu.be", "youtube.com", "youtube-nocookie.com", "googlevideo.com", "youtube.googleapis.com")
+    private val networks = setOf("youtu.be", "youtube.com", "youtube-nocookie.com", "googlevideo.com", "youtube.googleapis.com",
+        "bilibili.com", "b23.tv", "music.apple.com", "itunes.apple.com", "open.spotify.com",
+        "ototoy.jp", "music.163.com", "bing.com", "karent.jp", "hololive.hololivepro.com",
+        "bandcamp.com", "cdjapan.co.jp", "cool-create.cc")
     fun isPlatform(host: String): Boolean {
         val name = host.trimEnd('.')
         return networks.any { name == it || name.endsWith(".$it") }

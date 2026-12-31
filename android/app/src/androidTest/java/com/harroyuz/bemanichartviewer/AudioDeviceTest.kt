@@ -18,11 +18,14 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.AfterClass
 import org.junit.Assert.*
+import org.junit.BeforeClass
 import org.junit.Test
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -31,6 +34,40 @@ import kotlin.math.sin
 @SdkSuppress(minSdkVersion = 29)
 class AudioDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    companion object {
+        private lateinit var isolated: Context
+
+        // AudioFiles initializes once per process. Both tests must share its directory and
+        // wrapped data key, even when JUnit runs the video import before the backing test.
+        @BeforeClass @JvmStatic fun prepareAudioCache() {
+            check(AudioFiles.keys == null) { "AudioFiles was initialized outside the test sandbox" }
+            val target = InstrumentationRegistry.getInstrumentation().targetContext
+            val root = Files.createTempDirectory(target.cacheDir.toPath(), "audio-device-").toFile()
+            isolated = object : ContextWrapper(target) {
+                override fun getFilesDir() = root
+                override fun getSharedPreferences(name: String, mode: Int) =
+                    super.getSharedPreferences("${root.name}-$name", mode)
+            }
+            AudioFiles.initialize(isolated)
+        }
+
+        @AfterClass @JvmStatic fun removeAudioCache() {
+            if (!::isolated.isInitialized) return
+            val root = isolated.filesDir
+            root.deleteRecursively()
+            for (name in listOf("audio-cache", "music-sources", "music-trim")) {
+                isolated.deleteSharedPreferences("${root.name}-$name")
+            }
+        }
+    }
+
+    private fun clearTestAudio() {
+        AudioFiles.clear()
+        AudioFiles.keys!!.clear()
+        AudioFiles.bgm.clear(favorite = false)
+        AudioFiles.bgm.clear(favorite = true)
+    }
 
     private fun instrument(movie: Boolean = false, audioStartUs: Long = 0L): ByteArray {
         val path = File.createTempFile("keys", if (movie) ".mp4" else ".ogg", context.cacheDir)
@@ -199,13 +236,6 @@ class AudioDeviceTest {
     }
 
     @Test fun localVideoStoresOnlyEncryptedAudioAndKeepsTrackTimeOffset() = runBlocking {
-        val root = File(context.cacheDir, "local-video-cache-test").apply { mkdirs() }
-        val isolated = object : ContextWrapper(context) {
-            override fun getFilesDir() = root
-            override fun getSharedPreferences(name: String, mode: Int) =
-                super.getSharedPreferences("test-local-video-$name", mode)
-        }
-        AudioFiles.initialize(isolated)
         val directory = checkNotNull(context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS))
         val path = File.createTempFile("synthetic-local-video", ".mp4", directory)
         try {
@@ -240,23 +270,12 @@ class AudioDeviceTest {
             assertArrayEquals(cached, AudioImport.open(cue, owner, {}, localOnly = true))
         } finally {
             path.delete()
-            AudioFiles.clear()
-            root.deleteRecursively()
-            context.deleteSharedPreferences("test-local-video-audio-cache")
-            context.deleteSharedPreferences("test-local-video-music-sources")
-            AudioFiles.initialize(context)
+            clearTestAudio()
         }
         Unit
     }
 
     @Test fun encryptedBackingAndCurrentOpusPartShareOneClock() = runBlocking {
-        val root = File(context.cacheDir, "audio-instrumentation").apply { mkdirs() }
-        val isolated = object : ContextWrapper(context) {
-            override fun getFilesDir() = root
-            override fun getSharedPreferences(name: String, mode: Int) =
-                super.getSharedPreferences("test-$name", mode)
-        }
-        AudioFiles.initialize(isolated)
         val id = "999999"
         val url = "https://example.invalid/test.wav"
         val owner = "GTDR-$id"
@@ -267,7 +286,9 @@ class AudioDeviceTest {
             val raw = backing()
             assertTrue(AudioFiles.bgm.put(url, owner, raw))
             val prefs = isolated.getSharedPreferences("audio-cache", 0)
-            val restored = BgmCache(File(root, "bgm-cache-v1"), { AudioKey(prefs).value })
+            val restored = BgmCache(File(isolated.filesDir, "bgm-cache-v1"), { AudioKey(prefs).value })
+            assertTrue("Missing encrypted backing in the test directory", restored.has(url))
+            assertEquals(raw.size + 28L, restored.entries().single().bytes)
             assertArrayEquals(raw, restored.get(url))
             val cue = Music.Link(url, true, 725, id, instrument = Style.DRUM, adjustmentMs = 500)
             // A neighboring part cannot substitute for a missing current instrument.
@@ -315,9 +336,7 @@ class AudioDeviceTest {
             assertTrue(average(1700, 1) < 150)
             mix.data.close()
         } finally {
-            AudioFiles.clear()
-            root.deleteRecursively()
-            context.deleteSharedPreferences("test-audio-cache")
+            clearTestAudio()
         }
         Unit
     }

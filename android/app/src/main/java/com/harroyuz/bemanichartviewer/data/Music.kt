@@ -70,7 +70,8 @@ internal fun focusCurrentInstrument(choices: List<Music>): List<Music> {
 }
 
 internal enum class MusicFilter(val label: String) {
-    ALL("全部"), AVAILABLE("有在线音乐"), MIX("有混音"), VIDEO("有录制"), CACHED("已缓存");
+    ALL("全部"), AVAILABLE("有在线音乐"), MIX("有混音"), VIDEO("有录制"), CACHED("已缓存"),
+    MISSING_MIX("缺整曲"), RELEASE_PAGE("有原曲页"), BILIBILI("有 B 站页");
 
     fun matches(available: Boolean, mixed: Boolean, id: String, music: MusicAvailability) = when (this) {
         ALL -> true
@@ -78,6 +79,9 @@ internal enum class MusicFilter(val label: String) {
         VIDEO -> id in music.videos
         MIX -> mixed || music.custom[id] == true
         CACHED -> id in music.local
+        MISSING_MIX -> !mixed && music.custom[id] != true
+        RELEASE_PAGE -> id in music.releases
+        BILIBILI -> id in music.bilibili
     }
 
     fun matches(chart: IidxChart, music: MusicAvailability): Boolean {

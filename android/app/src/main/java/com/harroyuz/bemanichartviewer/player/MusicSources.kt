@@ -24,6 +24,9 @@ import androidx.compose.ui.unit.sp
 import com.harroyuz.bemanichartviewer.data.AudioFiles
 import com.harroyuz.bemanichartviewer.data.Music
 import com.harroyuz.bemanichartviewer.data.VideoLinks
+import com.harroyuz.bemanichartviewer.data.SongPages
+import com.harroyuz.bemanichartviewer.data.isMix
+import com.harroyuz.bemanichartviewer.ui.fitLabel
 import com.harroyuz.bemanichartviewer.data.musicUrl
 import com.harroyuz.iidxchartviewer.ui.theme.Muted
 import kotlinx.coroutines.Dispatchers
@@ -191,6 +194,41 @@ private fun BandSources(t: Transport) {
     Text("独立音源（不叠加）", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
 }
 
+private enum class SourceTab(val label: String) {
+    AUDIO("音频"), VIDEO("YouTube"), FIND("找歌"), CUSTOM("自选")
+}
+
+@Composable
+private fun FindSong(t: Transport, search: SongPages.Search, chooseFile: () -> Unit) {
+    val context = LocalContext.current
+    val pages = remember(t) { SongPages.get(t.songKey) }
+    val color = MaterialTheme.colorScheme.primary
+    if (t.artist.isNotBlank()) SourceNote(t.artist)
+    if (pages.isNotEmpty()) {
+        Text("相关页面", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(color.copy(alpha = .06f))) {
+            pages.forEach { page ->
+                Row(Modifier.fillMaxWidth().clickable { openPage(context, page.url) }.padding(horizontal = 12.dp)
+                    .heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(page.label, Modifier.weight(1f).fitLabel(), color = color,
+                        fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("↗", color = color)
+                }
+            }
+        }
+        SourceNote("需到原站查看，版本与地区可能不同。外部页面不联动谱面。")
+    } else SourceNote("还没找到对应的发行页。可按本曲信息搜索，或直接选择自己的音频。")
+    Text("搜索本曲", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("B 站" to search.bilibili(), "网易云" to search.netease(), "网页" to search.web()).forEach { (name, url) ->
+            OutlinedButton({ openPage(context, url) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                Text(name, Modifier.fitLabel(), fontSize = 13.sp)
+            }
+        }
+    }
+    FilledTonalButton(chooseFile, Modifier.fillMaxWidth()) { Text("导入自己的音频或录屏", Modifier.fitLabel()) }
+}
+
 @Composable
 internal fun MusicSources(t: Transport) {
     val context = LocalContext.current
@@ -198,12 +236,15 @@ internal fun MusicSources(t: Transport) {
     val videos = (listOfNotNull(t.recording) + t.choices.filterIsInstance<Music.Video>()).distinctBy { it.id }
     val audio = listOfNotNull(t.chartLink) + t.choices.filterNot { it is Music.Video } + listOfNotNull(link)
     val hasKeys = t.choices.any { it is Music.Instrument }
-    var tab by remember(t) { mutableIntStateOf(when {
-        t.music is Music.Video -> 1
-        t.music is Music.Link && t.failed && (t.music as Music.Link).chartScope == null &&
-            !(t.music as Music.Link).bandAccompaniment ||
-            audio.isEmpty() && t.chartScope == null -> 2
-        else -> 0
+    val search = remember(t) { SongPages.Search(t.songKey, t.title, t.artist) }
+    val hasMix = audio.any { it.isMix || it is Music.Link && !it.backing }
+    var tab by remember(t) { mutableStateOf(when {
+        t.openSongSearch -> SourceTab.FIND
+        t.music is Music.Video -> SourceTab.VIDEO
+        t.failed && t.music == link && link != null -> SourceTab.CUSTOM
+        t.failed && t.music !is Music.Link -> SourceTab.FIND
+        audio.isEmpty() && t.chartScope == null -> SourceTab.FIND
+        else -> SourceTab.AUDIO
     }) }
     var video by remember(t) { mutableStateOf(t.recording?.let(VideoLinks::watch).orEmpty()) }
     var document by remember(t) { mutableStateOf(link?.url?.takeIf { it.startsWith("content:") }?.let(Uri::parse)) }
@@ -230,7 +271,7 @@ internal fun MusicSources(t: Transport) {
             }
         }
     }
-    val parsedClip = VideoLinks.parse(if (tab == 1) video else url)
+    val parsedClip = VideoLinks.parse(if (tab == SourceTab.VIDEO) video else url)
     val validAudio = (selected != null || musicUrl(url) != null) &&
         offset.toIntOrNull()?.let { it in -10000..10000 } == true
     val color = MaterialTheme.colorScheme.primary
@@ -241,11 +282,11 @@ internal fun MusicSources(t: Transport) {
             Text(t.title, fontSize = 13.sp, lineHeight = 18.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(MaterialTheme.shapes.medium)
                 .background(color.copy(alpha = .07f)).padding(3.dp)) {
-                listOf("音频", "YouTube", "自选").forEachIndexed { i, name ->
-                    Box(Modifier.weight(1f).height(38.dp).clip(MaterialTheme.shapes.small)
+                SourceTab.entries.forEach { i ->
+                    Box(Modifier.weight(if (i == SourceTab.VIDEO) 1.45f else 1f).height(40.dp).clip(MaterialTheme.shapes.small)
                         .background(if (tab == i) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent)
                         .clickable { tab = i }, contentAlignment = Alignment.Center) {
-                        Text(name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (tab == i) color else Muted)
+                        Text(i.label, Modifier.padding(horizontal = 3.dp).fitLabel(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (tab == i) color else Muted)
                     }
                 }
             }
@@ -255,7 +296,12 @@ internal fun MusicSources(t: Transport) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 when (tab) {
-                    0 -> {
+                    SourceTab.AUDIO -> {
+                        if (!hasMix) {
+                            SourceNote(if (hasKeys) "分轨不含伴奏。可添加独立伴奏，或查找并导入整曲。"
+                                else "暂无整曲混音，可查找原曲或导入自己的文件。")
+                            OutlinedButton({ tab = SourceTab.FIND }, Modifier.fillMaxWidth()) { Text("查找本曲") }
+                        }
                         if (t.chartScope != null) {
                             SourceNote("整曲不区分难度；可绑定匹配谱面的本地音频或录屏。")
                             OutlinedButton({ chartChooser.launch(arrayOf("audio/*", "video/*")) },
@@ -266,32 +312,29 @@ internal fun MusicSources(t: Transport) {
                             if (t.chartLink != null) TextButton(t::removeChartLink) { Text("移除本谱面绑定") }
                         }
                         if (hasKeys) BandSources(t)
-                        if (audio.isEmpty()) SourceNote("暂无音源，可导入本地文件。")
                         audio.filterNot { hasKeys && (it is Music.Instrument || it is Music.Ensemble) }
                             .forEach { SourceRow(t, it) }
                         if (audio.any { it is Music.CommunityTrack }) {
                             SourceNote("社区音源可能有不同剪辑。")
                         }
                     }
-                    1 -> {
+                    SourceTab.VIDEO -> {
                         SourceNote("YouTube 仅用于在线校时，不缓存。")
                         videos.forEach { SourceRow(t, it) }
-                        OutlinedButton({
-                            val game = when (val name = t.songKey.substringBefore('-')) {
-                                "GTDR" -> "GITADORA"
-                                "IIDX" -> "beatmania IIDX"
-                                "SDVX" -> "SOUND VOLTEX"
-                                else -> name
-                            }
-                            openPage(context, "https://www.youtube.com/results?search_query=" + Uri.encode("$game ${t.title} 譜面"))
-                        }, Modifier.fillMaxWidth()) { Text("在 YouTube 搜索本曲", fontSize = 13.sp) }
+                        OutlinedButton({ openPage(context, search.youtube()) }, Modifier.fillMaxWidth()) {
+                            Text("在 YouTube 搜索本曲", Modifier.fitLabel(), fontSize = 13.sp)
+                        }
                         OutlinedTextField(video, { video = it.trim() }, Modifier.fillMaxWidth(), singleLine = true,
                             label = { Text("YouTube 分享链接") }, placeholder = { Text("https://youtu.be/…?t=12") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             isError = video.isNotBlank() && parsedClip == null)
                         if (t.recording != null) TextButton(t::removeVideo) { Text("移除自选录制") }
                     }
-                    else -> {
+                    SourceTab.FIND -> FindSong(t, search) {
+                        tab = SourceTab.CUSTOM
+                        chooser.launch(arrayOf("audio/*", "video/*"))
+                    }
+                    SourceTab.CUSTOM -> {
                         SourceNote("导入有权使用的音频或录屏，仅加密缓存音频。")
                         if (t.chartScope != null) SourceNote("此处用于整曲，本难度绑定请到音频页。")
                         OutlinedButton({ chooser.launch(arrayOf("audio/*", "video/*")) }, Modifier.fillMaxWidth()) {
@@ -320,12 +363,12 @@ internal fun MusicSources(t: Transport) {
             }
         }
     }, confirmButton = {
-        if (tab != 0) TextButton({
-            if (parsedClip != null) t.saveVideo(if (tab == 1) video else url)
+        if (tab == SourceTab.VIDEO || tab == SourceTab.CUSTOM) TextButton({
+            if (parsedClip != null) t.saveVideo(if (tab == SourceTab.VIDEO) video else url)
             else t.saveLink(url, false, offset.toInt(), selected)
-        }, enabled = parsedClip != null || tab == 2 && validAudio) { Text(if (parsedClip != null) "打开校时" else "保存并选用") }
+        }, enabled = parsedClip != null || tab == SourceTab.CUSTOM && validAudio) { Text(if (parsedClip != null) "打开校时" else "保存并选用") }
         else TextButton(::close) { Text("关闭") }
     }, dismissButton = {
-        if (tab != 0) TextButton(::close) { Text("关闭") }
+        if (tab == SourceTab.VIDEO || tab == SourceTab.CUSTOM) TextButton(::close) { Text("关闭") }
     })
 }

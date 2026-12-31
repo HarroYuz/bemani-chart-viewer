@@ -26,6 +26,7 @@ class CalibrationViewportDeviceTest {
             while ((!activity.frameVisible || activity.videoBounds == null || activity.chartBounds == null)
                 && android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(100)
             assertTrue("Offline WebView has committed a drawable frame", activity.frameVisible)
+            assertTrue("The iframe fills its measured slot and respects the minimum size", activity.frameSized)
             val top = requireNotNull(activity.videoBounds)
             val chart = requireNotNull(activity.chartBounds)
             assertTrue(top.bottom <= chart.top + 1)

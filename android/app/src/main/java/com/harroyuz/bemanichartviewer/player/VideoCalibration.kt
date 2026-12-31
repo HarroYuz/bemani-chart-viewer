@@ -2,9 +2,14 @@ package com.harroyuz.bemanichartviewer.player
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.SystemClock
+import android.view.ViewGroup
 import android.graphics.Color as AndroidColor
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceResponse
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -43,11 +48,23 @@ internal class CalibrationVideoState(initial: Int) {
     var ready by mutableStateOf(false)
     var playing by mutableStateOf(false)
     var settled by mutableStateOf(false)
+    var needsTap by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var status by mutableStateOf("正在加载视频…")
     var toggle: () -> Unit = {}
     var seek: (Int) -> Unit = {}
     var retry: () -> Unit = {}
+
+    fun resetVideo(problem: String? = null) {
+        ready = false
+        playing = false
+        settled = false
+        duration = 0
+        needsTap = false
+        clock.sample(ms, 0.0)
+        error = problem
+        status = problem ?: "正在加载视频…"
+    }
 }
 
 private fun stamp(ms: Int) = String.format(Locale.ROOT, "%02d:%02d.%03d",
@@ -80,7 +97,11 @@ internal fun CalibrationChartViewport(modifier: Modifier = Modifier, content: @C
  * offline instrumentation fixture and production. No JavaScript interface or downloaded media. */
 @SuppressLint("SetJavaScriptEnabled")
 internal fun calibrationWebView(context: Context): WebView = WebView(context).apply {
+    // AndroidView's WRAP_CONTENT default lets WebView compute an iframe height of zero
+    // even when Compose has measured the video slot to an exact, nonzero size.
+    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     setBackgroundColor(AndroidColor.rgb(25, 27, 36))
+    webChromeClient = WebChromeClient()
     settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
@@ -143,7 +164,10 @@ internal fun VideoCalibrationDialog(
                     Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
                         when (cue) {
                             is Music.Video -> if (layout.fitsVideo) {
-                                YouTubeCalibration(cue, media, Modifier.fillMaxSize())
+                                YouTubeCalibration(cue, media, Modifier.fillMaxSize()) {
+                                    transport.closeVideoCalibration()
+                                    transport.findSong()
+                                }
                             } else {
                                 Text("请扩大应用窗口", fontSize = 12.sp)
                             }
@@ -155,15 +179,17 @@ internal fun VideoCalibrationDialog(
                 }
                 val videoControls: @Composable () -> Unit = {
                     // Status occupies its own row; never cover the video surface or its controls.
-                    if (cue is Music.Video || media.error != null) {
+                    if ((cue is Music.Video && media.error == null) || (cue is Music.Link && media.error != null)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (cue is Music.Video && !media.ready) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                            }
                             Text(media.error ?: media.status, modifier = Modifier.weight(1f),
                                 color = if (media.error != null) MaterialTheme.colorScheme.error
                                 else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 2)
-                            if (cue is Music.Video && media.error != null) TextButton({ media.retry() },
-                                modifier = Modifier.height(30.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
-                                Text("重试", fontSize = 11.sp)
-                            }
+                            if (media.needsTap) TextButton({ media.retry() }, modifier = Modifier.height(30.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp)) { Text("重试", fontSize = 11.sp) }
                         }
                     }
                     Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -235,28 +261,55 @@ internal fun VideoCalibrationDialog(
     }
 }
 
-@Composable internal fun YouTubeCalibration(cue: Music.Video, state: CalibrationVideoState, modifier: Modifier) {
+/** Check only an absent network. A VPN or unvalidated connection can still work. */
+private fun offline(context: Context): Boolean = runCatching {
+    val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    val network = manager.activeNetwork ?: return true
+    manager.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == false
+}.getOrDefault(false)
+
+private class VideoAttempt(val state: CalibrationVideoState) {
+    var active = true
+    val watchdog = CalibrationWatchdog(SystemClock.elapsedRealtime())
+    fun fail(reason: String) {
+        if (!active) return
+        active = false
+        state.resetVideo(reason)
+    }
+}
+
+@Composable internal fun YouTubeCalibration(
+    cue: Music.Video, state: CalibrationVideoState, modifier: Modifier, changeSource: (() -> Unit)? = null
+) {
     val context = LocalContext.current
-    var attempt by remember(cue) { mutableIntStateOf(0) }
-    var rendererGone by remember(cue, attempt) { mutableStateOf(false) }
+    var attempt by remember(cue, state) { mutableIntStateOf(0) }
     DisposableEffect(cue, state) {
-        state.retry = {
-            state.error = null
-            state.status = "正在重试…"
-            state.ready = false
-            state.playing = false
-            state.settled = false
-            attempt++
-        }
+        state.retry = { state.resetVideo(); attempt++ }
         onDispose { state.retry = {} }
     }
-    val view = remember(cue, attempt) {
-        runCatching { calibrationWebView(context).apply {
+    val problem = state.error
+    if (problem != null) {
+        // Remove and destroy the failed player. Never obscure a live iframe or intercept its taps.
+        Column(modifier.background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text(problem, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+            Row {
+                TextButton({ state.retry() }) { Text("重试") }
+                if (changeSource != null) TextButton(changeSource) { Text("换源") }
+            }
+        }
+        return
+    }
+    val session = remember(cue, state, attempt) { VideoAttempt(state) }
+    val noNetwork = remember(session) { offline(context) }
+    val view = remember(session) {
+        if (noNetwork) null else runCatching { calibrationWebView(context).apply {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (!request.isForMainFrame) return false
-                    // Only explicit clicks navigate out. The player iframe is never intercepted.
-                    if (request.hasGesture() && request.url.scheme == "https") openPage(context, request.url.toString())
+                    if (session.active && request.hasGesture() && request.url.scheme == "https") {
+                        openPage(context, request.url.toString())
+                    }
                     return true
                 }
                 private fun playerRequest(request: WebResourceRequest): Boolean {
@@ -267,132 +320,104 @@ internal fun VideoCalibrationDialog(
                             url.path?.contains("www-widgetapi") == true)
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                    if (playerRequest(request)) {
-                        state.error = "YouTube 网络加载失败（WebView ${error.errorCode}）"
-                        state.ready = false
-                        state.playing = false
-                    }
+                    if (playerRequest(request)) session.fail("YouTube 网络加载失败（WebView ${error.errorCode}）")
                 }
                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-                    if (playerRequest(request)) {
-                        state.error = "YouTube 请求失败（HTTP ${errorResponse.statusCode}）"
-                        state.ready = false
-                        state.playing = false
-                    }
+                    if (playerRequest(request)) session.fail("YouTube 请求失败（HTTP ${errorResponse.statusCode}）")
                 }
                 override fun onPageCommitVisible(view: WebView, url: String) {
-                    if (!state.ready && state.error == null) state.status = "网页已显示，等待 YouTube API…"
+                    if (session.active && !state.ready) state.status = "网页已显示，等待 YouTube API…"
                 }
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                    state.error = if (detail.didCrash()) "WebView 渲染进程崩溃" else "WebView 渲染进程被系统结束"
-                    state.ready = false
-                    state.playing = false
-                    rendererGone = true
-                    return true // handled: remove the unusable view, allow explicit retry.
+                    session.fail(if (detail.didCrash()) "WebView 渲染进程崩溃" else "WebView 渲染进程被系统结束")
+                    return true
                 }
             }
         } }.getOrNull()
     }
-    if (view == null || rendererGone) {
-        LaunchedEffect(cue, attempt, view) {
-            if (view == null) state.error = "设备 WebView 不可用，请更新 Android System WebView"
-        }
-        Column(modifier.background(MaterialTheme.colorScheme.surfaceVariant), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center) {
-            Text(state.error ?: "YouTube 播放器不可用", fontSize = 13.sp)
-            TextButton({ state.retry() }) { Text("重试") }
+    if (view == null) {
+        LaunchedEffect(session) {
+            session.fail(if (noNetwork) "当前未联网，请连接网络后重试" else "设备 WebView 不可用，请更新 Android System WebView")
         }
         return
     }
-    // Separate status row always explains loading/failure. An official visible iframe stays in
-    // the video slot; its own initial preview/controls are not replaced by a placeholder.
     key(view) {
         AndroidView(factory = { view }, modifier = modifier.clipToBounds(),
-            update = { it.keepScreenOn = state.playing }, onRelease = { it.destroy() })
+            update = { if (session.active) it.keepScreenOn = state.playing },
+            onRelease = { session.active = false; runCatching { it.destroy() } })
     }
+    val watchdog = session.watchdog
     DisposableEffect(view) {
         val origin = "https://${context.packageName.lowercase(Locale.ROOT)}"
-        var disposed = false
-        val initial = state.ms
+        fun command(play: Boolean, script: String) {
+            if (!session.active || !state.ready) return
+            watchdog.command(SystemClock.elapsedRealtime(), play)
+            state.settled = false
+            runCatching { view.evaluateJavascript(script, null) }
+                .onFailure { session.fail("WebView 无法控制视频，请重试") }
+        }
         state.toggle = {
-            if (!disposed && !rendererGone) view.evaluateJavascript(if (state.playing) "if(ok)p.pauseVideo();" else "if(ok)p.playVideo();", null)
+            if (state.playing) command(false, "if(ok)p.pauseVideo();")
+            else command(true, "if(ok){blocked=false;p.playVideo();}")
         }
-        state.seek = { ms ->
-            if (!disposed && !rendererGone) {
-                state.settled = false
-                view.evaluateJavascript("if(ok){p.seekTo(${ms / 1000.0},true);p.pauseVideo();}", null)
-            }
-        }
-        view.loadDataWithBaseURL("$origin/", recordingPage(cue.id, origin, initial), "text/html", "UTF-8", null)
+        state.seek = { ms -> command(false, "if(ok){p.seekTo(${ms / 1000.0},true);p.pauseVideo();}") }
+        runCatching { view.loadDataWithBaseURL("$origin/", recordingPage(cue.id, origin, state.ms), "text/html", "UTF-8", null) }
+            .onFailure { session.fail("WebView 无法加载 YouTube 页面，请重试") }
         onDispose {
-            disposed = true
+            session.active = false
             state.toggle = {}; state.seek = {}
-            if (!rendererGone) { view.stopLoading(); view.onPause() }
-            // AndroidView.onRelease destroys the view after Compose releases its holder.
+            if (state.error == null) state.resetVideo()
         }
     }
     LaunchedEffect(view) {
-        var pending = false
-        var lastMs = -1
-        var disposed = false
-        var stage = 0
-        var readyAt = 0L
-        val deadline = android.os.SystemClock.elapsedRealtime() + 18_000L
-        try {
-            while (isActive && !rendererGone && state.error == null) {
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (!state.ready && now > deadline) {
-                    state.error = if (stage == 0) "YouTube IFrame API 初始化超时（请检查网络）"
-                        else "YouTube iframe 未就绪（请尝试原站）"
-                    break
-                }
-                if (state.ready && state.duration <= 0 && readyAt > 0 && now - readyAt > 12_000L) {
-                    state.status = "已连接但未取得视频信息，请点视频内的播放；仍黑屏可打开原站"
-                }
-                if (!pending) {
-                    pending = true
-                    view.evaluateJavascript("window.sample ? window.sample() : null") { raw ->
-                        pending = false
-                        if (disposed || rendererGone) return@evaluateJavascript
-                        val result = runCatching { JSONArray(raw) }.getOrNull() ?: return@evaluateJavascript
-                        stage = result.optInt(6)
-                        val error = result.optInt(0)
-                        if (error != 0) {
-                            state.error = youtubeCalibrationError(error)
-                            state.ready = false
-                            state.playing = false
-                            return@evaluateJavascript
-                        }
-                        state.ready = result.optBoolean(1)
-                        if (!state.ready) {
-                            if (stage == 1) state.status = "API 已加载，等待播放器响应…"
-                            return@evaluateJavascript
-                        }
-                        if (readyAt == 0L) readyAt = android.os.SystemClock.elapsedRealtime()
-                        val mode = result.optInt(2, -1)
-                        val ms = (result.optDouble(3, 0.0) * 1000).toInt().coerceAtLeast(0)
-                        state.duration = (result.optDouble(5, 0.0) * 1000).toInt().coerceAtLeast(0)
-                        state.playing = mode == 1
-                        state.status = when {
-                            result.optBoolean(7) -> "自动播放已被阻止，请点视频内的播放按钮"
-                            mode == 1 -> "正在播放"
-                            mode == 3 -> "视频缓冲中…"
-                            mode == 2 -> "已暂停，可校时"
-                            state.duration <= 0 && android.os.SystemClock.elapsedRealtime() - readyAt > 12_000L ->
-                                "已连接但未取得视频信息，请点视频内的播放；仍黑屏可打开原站"
-                            else -> "播放器已连接，请点视频内的播放"
-                        }
-                        // A handshake is not proof that a playable frame exists. Wait for real duration
-                        // and two stable, paused samples; never save an unstarted black iframe timestamp.
-                        state.settled = state.duration > 0 && mode in listOf(0, 2, 5) && ms == lastMs
+        while (isActive && session.active) {
+            val now = SystemClock.elapsedRealtime()
+            val failure = watchdog.failure(now)
+            if (failure != null) {
+                session.fail(if (offline(context)) "网络已断开，请连接网络后重试" else failure)
+                break
+            }
+            val ticket = watchdog.poll(now)
+            if (ticket != null) runCatching {
+                view.evaluateJavascript("window.sample ? window.sample() : null") { raw ->
+                    if (!session.active || !watchdog.accept(ticket)) return@evaluateJavascript
+                    val result = runCatching { JSONArray(raw) }.getOrNull() ?: return@evaluateJavascript
+                    val error = result.optInt(0)
+                    if (error != 0) {
+                        session.fail(youtubeCalibrationError(error))
+                        return@evaluateJavascript
+                    }
+                    val stage = result.optInt(6)
+                    val mode = result.optInt(2, -1)
+                    val ms = (result.optDouble(3, 0.0) * 1000).toInt().coerceAtLeast(0)
+                    val duration = (result.optDouble(5, 0.0) * 1000).toInt().coerceAtLeast(0)
+                    state.ready = result.optBoolean(1)
+                    watchdog.sample(SystemClock.elapsedRealtime(), stage, state.ready, mode, ms, duration, result.optBoolean(7))
+                    state.settled = watchdog.settled
+                    state.playing = state.ready && mode == 1
+                    if (!state.ready) {
+                        if (stage >= 1) state.status = "API 已加载，等待播放器响应…"
+                        return@evaluateJavascript
+                    }
+                    state.duration = duration
+                    state.needsTap = watchdog.needsTap
+                    state.status = when {
+                        result.optBoolean(7) -> "自动播放已被阻止，请点视频内的播放按钮"
+                        watchdog.needsTap -> "播放未启动，请直接点视频内的播放按钮"
+                        mode == 1 -> "正在播放"
+                        mode == 3 -> "视频缓冲中…"
+                        mode == 2 && duration > 0 -> "已暂停，可校时"
+                        else -> "播放器已连接，请点视频内的播放"
+                    }
+                    // Do not lose the saved starting position to a placeholder zero during loading.
+                    if (mode in 0..2) {
                         state.ms = ms
                         state.clock.sample(ms, if (state.playing) result.optDouble(4, 1.0) else 0.0)
-                        lastMs = ms
                     }
                 }
-                delay(180)
-            }
-        } finally { disposed = true }
+            }.onFailure { session.fail("WebView 无法读取视频状态，请重试") }
+            delay(180)
+        }
     }
 }
 
