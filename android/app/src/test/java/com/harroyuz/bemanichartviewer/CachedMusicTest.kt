@@ -27,7 +27,7 @@ class CachedMusicTest {
         val result = cachedChoices(community, null, options) { true }
         assertEquals(listOf(community, recording, ensemble, drums, preview), result)
         assertEquals(listOf(preview), cachedChoices(video, null, options) { it == preview })
-        assertEquals(listOf(recording, preview), cachedChoices(preview, null, listOf(recording)) { true })
+        assertEquals(listOf(preview, recording), cachedChoices(preview, null, listOf(recording)) { true })
     }
 
     @Test fun aBackingNeedsTheCorrespondingKeysAndNeverDownloadsMissingParts() {

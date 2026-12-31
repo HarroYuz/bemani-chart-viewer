@@ -87,11 +87,29 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
         score.hits.map { (score.clock.timeAt(it.beat) * 1000).roundToInt() }.toIntArray()
     }
     ScreenAwakeWhilePlaying(transport.playing)
+
     val music = transport.music != null || transport.chartScope != null
     val maxBpm = remember(score) { score.clock.bpms.maxOf { it.value } }
     val noteIndex = remember(score) { score.playerNoteIndex() }
     val speed = options.speed / maxBpm
     val upward = (mode == Style.GUITAR || mode == Style.BASS) xor options.reverse
+    if (transport.showVideoCalibration) {
+        VideoCalibrationDialog(transport) { position, seek, modifier ->
+            BoxWithConstraints(modifier) {
+                val px = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+                val current by rememberUpdatedState(position)
+                val onSeek by rememberUpdatedState(seek)
+                Highway(score, mode, { position }, options, speed, upward,
+                    Modifier.fillMaxSize().pointerInput(upward, speed, px) {
+                        detectVerticalDragGestures { change, drag ->
+                            change.consume()
+                            val delta = (if (upward) -drag else drag) / (px * .85) * 6 / speed
+                            onSeek(score.clock.timeAt((score.clock.beatAt(current) + delta).coerceIn(0.0, score.end)))
+                        }
+                    }, calibrationHeightPx = px)
+            }
+        }
+    }
     fun update(next: ViewOptions) {
         if (!expanded && options.delay != next.delay) transport.pause()
         options = next
@@ -127,7 +145,7 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
                 val calibrated = available * (options.fieldHeight / 1000f)
                 val field = minOf(calibrated, maxHeight * previewFieldFraction(expanded)).coerceAtLeast(1.dp)
                 val calibrationPx = with(density) { calibrated.toPx().coerceAtLeast(1f) }
-                Highway(score, mode, transport, options, speed, upward,
+                Highway(score, mode, { transport.position }, options, speed, upward,
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().height(field).clip(MaterialTheme.shapes.small)
                         .pointerInput(upward, speed, calibrationPx) {
                             detectVerticalDragGestures { change, drag ->

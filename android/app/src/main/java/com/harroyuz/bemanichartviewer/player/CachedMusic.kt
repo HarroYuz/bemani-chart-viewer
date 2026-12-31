@@ -19,10 +19,6 @@ internal fun cachedMusic(
     else -> hasAudio(cue)
 }
 
-/** No automatic fallback from the current-chart opt-in to a different arrangement. */
-internal fun cachedChartChoice(preferred: Music?, available: (Music) -> Boolean): List<Music> =
-    listOfNotNull(preferred).filter { it !is Music.Video && available(it) }
-
 internal fun availableLocally(cue: Music) =
     ((cue is Music.Recording || cue is Music.Ensemble) && RecentWave.has(cue)) || cachedMusic(cue,
         hasAudio = { AudioFiles.buffered(it) || AudioFiles.url(it)?.let(AudioFiles.bgm::has) == true },
@@ -30,16 +26,22 @@ internal fun availableLocally(cue: Music) =
     )
 
 /**
- * A GTDR chart has no difficulty-matched GD Data stem. In chart-scoped mode, only a locally
- * bound file or a source explicitly chosen for THIS chart may automatically become selected.
- * The song-scoped preference still applies as before to all the other games.
+ * A chart-specific local recording belongs only to the current chart. The last explicitly
+ * selected whole-song source is shared across difficulties; an older chart-only choice may
+ * be used as migration fallback. Never include another chart's local file among candidates.
  */
 internal fun initialAudio(
     choices: List<Music>, recording: Music.Video?, custom: Music.Link?, chartLink: Music.Link?,
-    preference: String?, chartScoped: Boolean,
-): Music? = (listOfNotNull(recording, chartLink, custom) + choices)
-    .firstOrNull { it.preferenceKey == preference }
-    ?: if (chartScoped) chartLink else choices.firstOrNull() ?: custom ?: recording
+    preference: String?, chartScoped: Boolean, songPreference: String? = null,
+): Music? {
+    val ordinary = listOfNotNull(recording, custom) + choices
+    if (!chartScoped) return ordinary.firstOrNull { it.preferenceKey == preference }
+        ?: choices.firstOrNull() ?: custom ?: recording
+    if (chartLink != null && chartLink.preferenceKey == preference) return chartLink
+    return ordinary.firstOrNull { it.preferenceKey == songPreference }
+        ?: ordinary.firstOrNull { it.preferenceKey == preference }
+        ?: chartLink ?: choices.firstOrNull() ?: custom ?: recording
+}
 
 /** Keep the preferred recording first, then complete songs, ensemble, single instrument and short preview. */
 internal fun cachedChoices(
@@ -54,7 +56,7 @@ internal fun cachedChoices(
         .distinct().filter { it !is Music.Video && available(it) }
         .sortedBy {
             when {
-                it == preferred && it !is Music.Excerpt -> 0
+                it == preferred -> 0
                 it == fallback && preferred == custom -> 0
                 it is Music.Ensemble -> 2
                 it is Music.Instrument -> 3

@@ -14,10 +14,12 @@ import com.harroyuz.bemanichartviewer.data.AudioFiles
 import com.harroyuz.bemanichartviewer.data.AudioFiles.MAX
 import com.harroyuz.bemanichartviewer.data.Music
 import com.harroyuz.bemanichartviewer.data.Community
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Request
 import okhttp3.Response
@@ -79,6 +81,36 @@ internal object AudioImport {
         }
     }
 
+    /**
+     * A local video may contain delayed audio, while the remux starts at the first audio sample.
+     * Return the timeline delta using the original document and the actual audio cache (including
+     * caches from older versions). This deliberately refuses URLs and never guesses zero when
+     * the original document is inaccessible. No media other than the selected audio is cached.
+     */
+    suspend fun localVideoAudioOffsetMs(cue: Music.Link, owner: String): Int = withContext(Dispatchers.IO) {
+        require(cue.url.startsWith("content://") && !cue.backing) { "仅支持本地视频的音频校时" }
+        val sourceTime = inspect { media ->
+            AudioFiles.resolver.openAssetFileDescriptor(cue.url.toUri(), "r")!!.use { file ->
+                media.setDataSource(file)
+                require((0 until media.trackCount).any { index ->
+                    media.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+                }) { "文件没有视频轨" }
+                media.selectTrack(remuxAudioTrack(media))
+                media.sampleTime.also { require(it != -1L) { "无法获取原音轨起点" } }
+            }
+        }
+        val cached = open(cue, owner, {})
+        val audioTime = inspect { media ->
+            media.setDataSource(AudioBuffer(cached))
+            require(isSimpleAudio(media))
+            media.selectTrack(0)
+            media.sampleTime.also { require(it != -1L) { "无法获取缓存音轨起点" } }
+        }
+        val delta = sourceTime - audioTime
+        require(delta in -300_000_000L..300_000_000L) { "音轨时间差异常" }
+        kotlin.math.round(delta / 1000.0).toInt()
+    }
+
     private fun isSimpleAudio(media: MediaExtractor): Boolean {
         if (media.trackCount != 1) return false
         val mime = media.getTrackFormat(0).getString(MediaFormat.KEY_MIME)
@@ -130,14 +162,16 @@ internal object AudioImport {
         return buf.readByteArray()
     }
 
+    private fun remuxAudioTrack(media: MediaExtractor) = (0 until media.trackCount).firstOrNull { index ->
+        val mime = media.getTrackFormat(index).getString(MediaFormat.KEY_MIME)
+        mime == MediaFormat.MIMETYPE_AUDIO_AAC || Build.VERSION.SDK_INT >= 29 && mime == MediaFormat.MIMETYPE_AUDIO_OPUS
+    } ?: error("视频没有支持的 AAC/Opus 音轨")
+
     /** Remux the original compressed samples. The unlinked staging descriptor has only an audio track. */
     internal suspend fun extract(
         media: MediaExtractor, progress: (Int) -> Unit, staging: File = AudioFiles.tempDir,
     ): ByteArray {
-        val track = (0 until media.trackCount).first { index ->
-            val mime = media.getTrackFormat(index).getString(MediaFormat.KEY_MIME)
-            mime == MediaFormat.MIMETYPE_AUDIO_AAC || Build.VERSION.SDK_INT >= 29 && mime == MediaFormat.MIMETYPE_AUDIO_OPUS
-        }
+        val track = remuxAudioTrack(media)
         val format = media.getTrackFormat(track)
         val output = if (Build.VERSION.SDK_INT >= 29 && format.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_OPUS)
             MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4

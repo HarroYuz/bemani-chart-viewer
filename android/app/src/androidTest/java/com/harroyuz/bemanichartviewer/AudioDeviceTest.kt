@@ -32,7 +32,7 @@ import kotlin.math.sin
 class AudioDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
-    private fun instrument(movie: Boolean = false): ByteArray {
+    private fun instrument(movie: Boolean = false, audioStartUs: Long = 0L): ByteArray {
         val path = File.createTempFile("keys", if (movie) ".mp4" else ".ogg", context.cacheDir)
         val mime = if (movie) MediaFormat.MIMETYPE_AUDIO_AAC else MediaFormat.MIMETYPE_AUDIO_OPUS
         val codec = MediaCodec.createEncoderByType(mime)
@@ -70,7 +70,7 @@ class AudioDeviceTest {
                             input.putShort(0)
                         }
                         eos = n == 0
-                        codec.queueInputBuffer(index, 0, n * 4, cursor * 1_000_000L / 48000,
+                        codec.queueInputBuffer(index, 0, n * 4, audioStartUs + cursor * 1_000_000L / 48000,
                             if (eos) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
                         cursor += n
                     }
@@ -194,6 +194,57 @@ class AudioDeviceTest {
             } finally {
                 file.delete()
             }
+        }
+        Unit
+    }
+
+    @Test fun localVideoStoresOnlyEncryptedAudioAndKeepsTrackTimeOffset() = runBlocking {
+        val root = File(context.cacheDir, "local-video-cache-test").apply { mkdirs() }
+        val isolated = object : ContextWrapper(context) {
+            override fun getFilesDir() = root
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences("test-local-video-$name", mode)
+        }
+        AudioFiles.initialize(isolated)
+        val directory = checkNotNull(context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS))
+        val path = File.createTempFile("synthetic-local-video", ".mp4", directory)
+        try {
+            val movie = instrument(movie = true, audioStartUs = 250_000L)
+            path.writeBytes(movie)
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".fileprovider", path)
+            val cue = Music.Link(uri.toString(), false, chartScope = "GTDR-999999-DRUM-adv")
+            val owner = "GTDR-999999"
+            val cached = AudioImport.open(cue, owner, {})
+            assertTrue(AudioImport.onlyAudio(cached))
+            assertTrue(cached.size < movie.size)
+            assertArrayEquals(cached, AudioFiles.bgm.get(cue.url))
+            assertEquals(cached.size + 28L, AudioFiles.bgm.entries().single().bytes)
+            // An audio stream delayed from video zero must not shift after the remux.
+            fun firstAudioTime(bytes: ByteArray): Long {
+                val media = MediaExtractor()
+                return try {
+                    media.setDataSource(AudioBuffer(bytes))
+                    media.selectTrack((0 until media.trackCount).first {
+                        media.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("audio/")
+                    })
+                    media.sampleTime
+                } finally { media.release() }
+            }
+            val sourceFirst = firstAudioTime(movie)
+            val cachedFirst = firstAudioTime(cached)
+            val expected = kotlin.math.round((sourceFirst - cachedFirst) / 1000.0).toInt()
+            assertEquals(expected, AudioImport.localVideoAudioOffsetMs(cue, owner))
+            // Simulate offline/restarted playback with the original video absent and no hot memory.
+            assertTrue(path.delete())
+            AudioFiles.clear()
+            assertArrayEquals(cached, AudioImport.open(cue, owner, {}, localOnly = true))
+        } finally {
+            path.delete()
+            AudioFiles.clear()
+            root.deleteRecursively()
+            context.deleteSharedPreferences("test-local-video-audio-cache")
+            context.deleteSharedPreferences("test-local-video-music-sources")
+            AudioFiles.initialize(context)
         }
         Unit
     }

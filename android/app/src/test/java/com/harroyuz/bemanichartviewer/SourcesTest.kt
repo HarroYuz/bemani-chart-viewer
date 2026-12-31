@@ -67,7 +67,7 @@ class SourcesTest {
         assertEquals(Hit(.5, 8), score.hits.first())
         assertEquals(Hit(5.25, 16, 6.25), score.hits.last())
         assertEquals(2, score.lasers.size)
-        assertEquals(Laser(true, 0.0, 0f, 0.0, 1f), score.lasers.first())
+        assertEquals(Laser(true, 0.0, 0f, 0.0, 1f, phraseStart = true, phraseEnd = true), score.lasers.first())
         assertEquals(-.5f, score.lasers.last().from, 0f)
     }
 

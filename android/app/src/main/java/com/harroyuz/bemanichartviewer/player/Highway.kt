@@ -11,11 +11,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.harroyuz.bemanichartviewer.data.Hit
+import com.harroyuz.bemanichartviewer.data.Laser
 import com.harroyuz.bemanichartviewer.data.Sequence
 import com.harroyuz.bemanichartviewer.data.Style
 import kotlin.math.abs
@@ -31,8 +35,77 @@ private val fx = Color(0xFFFF942F)
 private val blue = Color(0xFF22CDFF)
 private val red = Color(0xFFFF4189)
 
+/** Segment continuity is evaluated separately for each knob, not interleaved screen order. */
+internal data class LaserEnds(val starts: Boolean, val ends: Boolean)
+internal fun laserEnds(lasers: List<Laser>): List<LaserEnds> {
+    val starts = BooleanArray(lasers.size) { true }
+    val ends = BooleanArray(lasers.size) { true }
+    val previous = arrayOfNulls<Int>(2)
+    lasers.forEachIndexed { index, laser ->
+        val side = if (laser.left) 0 else 1
+        previous[side]?.let { last ->
+            val before = lasers[last]
+            if (before.phraseEnd != true && laser.phraseStart != true &&
+                abs(before.end - laser.start) < 1e-7 && abs(before.to - laser.from) < 1e-5f) {
+                starts[index] = false
+                ends[last] = false
+            }
+        }
+        previous[side] = index
+    }
+    return lasers.indices.map { i -> LaserEnds(lasers[i].phraseStart ?: starts[i], lasers[i].phraseEnd ?: ends[i]) }
+}
+
+/** The physical movement is independent of scroll direction; mirror flips its sign. */
+internal fun laserSlamDirection(laser: Laser, mirrored: Boolean): Int {
+    if (abs(laser.end - laser.start) >= 1e-7) return 0
+    val delta = laser.to - laser.from
+    if (abs(delta) < 1e-5f) return 0
+    return (if (delta > 0) 1 else -1) * (if (mirrored) -1 else 1)
+}
+
+private fun DrawScope.laserStart(at: Offset, radius: Float, color: Color) {
+    // Hollow launch marker; black interior and white ring remain readable on both colors.
+    drawCircle(Color(0xFF121525), radius + 1.dp.toPx(), at)
+    drawCircle(color, radius, at, style = Stroke(2.dp.toPx()))
+    drawCircle(Color.White.copy(.93f), radius * .48f, at, style = Stroke(1.dp.toPx()))
+}
+
+private fun DrawScope.laserEnd(at: Offset, radius: Float, color: Color) {
+    // A diamond is unmistakable from the circular start marker, even without color.
+    val diamond = Path().apply {
+        moveTo(at.x, at.y - radius)
+        lineTo(at.x + radius, at.y)
+        lineTo(at.x, at.y + radius)
+        lineTo(at.x - radius, at.y)
+        close()
+    }
+    drawPath(diamond, Color(0xFF121525))
+    drawPath(diamond, color, style = Stroke(2.dp.toPx()))
+    drawCircle(Color.White, radius * .3f, at)
+}
+
+private fun DrawScope.slamArrow(start: Offset, end: Offset, direction: Int, size: Float, color: Color, vertical: Int, markerRadius: Float) {
+    if (direction == 0) return
+    // Arrowheads point towards the destination; for short slams the arrow extends
+    // only visually, never changes its beat or the true start/end coordinates.
+    val markerY = if (abs(start.x - end.x) < 2 * markerRadius + size)
+        start.y + vertical * (markerRadius + size * .6f) else start.y
+    val tip = Offset((start.x + end.x) * .5f + direction * size * .5f, markerY)
+    val tail = tip.x - direction * size
+    val arrow = Path().apply {
+        moveTo(tip.x, tip.y)
+        lineTo(tail, tip.y - size * .56f)
+        lineTo(tail, tip.y + size * .56f)
+        close()
+    }
+    drawPath(arrow, Color(0xFF101323), style = Stroke(3.dp.toPx()))
+    drawPath(arrow, color)
+    drawPath(arrow, Color.White, style = Stroke(1.dp.toPx()))
+}
+
 @Composable
-internal fun Highway(score: Sequence, style: Style, transport: Transport, options: ViewOptions,
+internal fun Highway(score: Sequence, style: Style, positionProvider: () -> Double, options: ViewOptions,
                      speed: Double, upward: Boolean, modifier: Modifier, calibrationHeightPx: Float? = null) {
     val volt = style == Style.VOLTEX
     val drum = style == Style.DRUM
@@ -47,9 +120,10 @@ internal fun Highway(score: Sequence, style: Style, transport: Transport, option
         if (volt) listOf(score.hits.filter { it.lanes >= 16 }, score.hits.filter { it.lanes < 16 })
         else listOf(score.hits)
     }
+    val laserEnds = remember(score) { laserEnds(score.lasers) }
     val background = remember { Brush.verticalGradient(listOf(Color(0xFF0B0E1B), Color(0xFF1E2339))) }
     Canvas(modifier) {
-        val position = transport.position
+        val position = positionProvider()
         val beat = score.clock.beatAt(position)
         val rail = if (upward) size.height * .12f else size.height * .88f
         val scale = ((calibrationHeightPx ?: size.height) * .85f * speed / 6).toFloat().coerceAtLeast(.001f)
@@ -95,7 +169,7 @@ internal fun Highway(score: Sequence, style: Style, transport: Transport, option
         }
         val stroke = 7.dp.toPx()
         if (volt) {
-            for (laser in score.lasers) {
+            for ((index, laser) in score.lasers.withIndex()) {
                 if (laser.start > maxBeat) break
                 if (laser.end < beat) continue
                 val c = if (laser.left xor options.accent xor options.mirror) blue else red
@@ -108,10 +182,23 @@ internal fun Highway(score: Sequence, style: Style, transport: Transport, option
                     else laser.from
                 val a = Offset(laserX(from), y(max(beat, laser.start)))
                 val b = Offset(laserX(laser.to), y(laser.end))
-                val thickness = if (laser.start == laser.end) laneWidth * .43f else laneWidth * .32f
-                drawLine(c.copy(.75f), a, b, thickness, StrokeCap.Round)
-                drawLine(c, a, b, 3.dp.toPx(), StrokeCap.Round)
-                if (laser.start <= beat) drawCircle(c, stroke, a)
+                val slam = laserSlamDirection(laser, options.mirror)
+                val thickness = (laneWidth * if (slam != 0) .39f else .32f).coerceAtLeast(5.dp.toPx())
+                // Dark edge separates crossing blue/red streams; neon body is deliberately
+                // translucent and rendered before BT/FX, so timing chips remain visible.
+                drawLine(Color(0xFF080B17).copy(.85f), a, b, thickness + 2.dp.toPx(), StrokeCap.Round)
+                drawLine(c.copy(.61f), a, b, thickness, StrokeCap.Round)
+                drawLine(c, a, b, 2.dp.toPx(), StrokeCap.Round)
+                val caps = laserEnds[index]
+                val radius = (laneWidth * .18f).coerceIn(4.dp.toPx(), 8.dp.toPx())
+                if (caps.starts && laser.start >= beat) laserStart(a, radius, c)
+                if (caps.ends) laserEnd(b, radius, c)
+                if (slam != 0) slamArrow(a, b, slam, (laneWidth * .24f).coerceIn(6.dp.toPx(), 12.dp.toPx()), c, direction, radius)
+                if (laser.start < beat && laser.end >= beat) {
+                    drawCircle(Color(0xFF121525), radius + 1.dp.toPx(), a)
+                    drawCircle(c, radius, a)
+                    drawCircle(Color.White, radius * .43f, a)
+                }
             }
         }
         drawLine(Color(0xFFF86B94), Offset(left, rail), Offset(left + width, rail), 2.dp.toPx())

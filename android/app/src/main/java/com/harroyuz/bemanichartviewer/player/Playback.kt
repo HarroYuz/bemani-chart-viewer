@@ -46,6 +46,10 @@ internal class AudioBuffer(private val bytes: ByteArray) : MediaDataSource() {
 internal fun musicPosition(chartSeconds: Double, start: Double, delayMs: Int) =
     ((chartSeconds - start) * 1000).roundToLong() - delayMs
 
+internal fun calibrationOrigin(chartSeconds: Double, videoMs: Int, delayMs: Int): Int =
+    (chartSeconds * 1000).roundToLong().minus(videoMs.toLong()).minus(delayMs.toLong())
+        .coerceIn(Int.MIN_VALUE.toLong() + 1, Int.MAX_VALUE.toLong()).toInt()
+
 internal fun chartPosition(audioMs: Int, start: Double, delayMs: Int) = start + (audioMs + delayMs) / 1000.0
 
 internal fun Music.Excerpt.entry(position: Double, delayMs: Int): Double {
@@ -78,6 +82,19 @@ internal class Transport(
     private val prefs = context.getSharedPreferences("music-trim", 0)
     private val links = context.getSharedPreferences("music-sources", 0)
     private val selectionKey = "source-${chartScope ?: songKey}"
+    private val songSelectionKey = "source-$songKey"
+    private fun persistSelection(cue: Music?) {
+        links.edit {
+            if ((cue as? Music.Link)?.chartScope != null) {
+                putString(selectionKey, cue?.preferenceKey)
+            } else {
+                putString(songSelectionKey, cue?.preferenceKey)
+                // Current chart should follow the newest song-level choice unless its own
+                // explicitly selected difficulty-specific file is restored.
+                if (selectionKey != songSelectionKey) remove(selectionKey)
+            }
+        }
+    }
     private fun custom(url: String, backing: Boolean, adjustment: Int): Music.Link {
         val keys = choices.filterIsInstance<Music.Instrument>().firstOrNull()
         val ensemble = choices.filterIsInstance<Music.Ensemble>().firstOrNull { it.id == keys?.id }
@@ -101,7 +118,7 @@ internal class Transport(
     })
         private set
     var music by mutableStateOf<Music?>(
-        initialAudio(choices, recording, link, chartLink, links.getString(selectionKey, null), chartScope != null)
+        initialAudio(choices, recording, link, chartLink, links.getString(selectionKey, null), chartScope != null, links.getString(songSelectionKey, null))
     )
         private set
     private val attempted = mutableSetOf<Music>()
@@ -112,12 +129,10 @@ internal class Transport(
 
     /** Never initiate a remote request or move the playhead on entering a chart. */
     suspend fun enableCached() {
-        val preferred = if (chartScope != null) music else
-            music?.takeIf { links.getString(selectionKey, null) == it.preferenceKey }
+        val preferred = music?.takeIf { it == chartLink || links.getString(selectionKey, null) == it.preferenceKey || links.getString(songSelectionKey, null) == it.preferenceKey }
         val custom = link
         val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            if (chartScope != null) cachedChartChoice(preferred, ::availableLocally)
-            else cachedChoices(preferred, custom, choices, ::availableLocally)
+            cachedChoices(preferred, custom, listOfNotNull(chartLink) + choices, ::availableLocally)
         }
         if (interacted || enabled || previewing || candidates.isEmpty()) return
         cached = candidates
@@ -127,6 +142,51 @@ internal class Transport(
 
     var showSources by mutableStateOf(false)
     var showTiming by mutableStateOf(false)
+    var showVideoCalibration by mutableStateOf(false)
+        private set
+    private var videoDocumentMime: Pair<String, Boolean>? = null
+    val videoCalibrationAvailable: Boolean
+        get() = when (val cue = music) {
+            is Music.Video -> true
+            is Music.Link -> !cue.backing && cue.url.startsWith("content://") &&
+                (videoDocumentMime?.takeIf { it.first == cue.url }?.second
+                    ?: runCatching { resolver.getType(cue.url.toUri())?.startsWith("video/") == true }
+                        .getOrDefault(false).also { videoDocumentMime = cue.url to it })
+            else -> false
+        }
+
+    fun openVideoCalibration() {
+        if (!videoCalibrationAvailable) return
+        interacted = true
+        pause()
+        showTiming = false
+        showSources = false
+        showVideoCalibration = true
+    }
+
+    fun closeVideoCalibration() { showVideoCalibration = false }
+
+    fun saveVideoCalibration(chartSeconds: Double, videoMs: Int, audioOffsetMs: Int = 0) {
+        if (!showVideoCalibration || !videoCalibrationAvailable) return
+        val cue = music ?: return
+        val aligned = calibrationOrigin(chartSeconds, videoMs - audioOffsetMs, modeDelay + trim)
+        val base = aligned - ((cue as? Music.Link)?.adjustmentMs ?: 0)
+        prefs.edit { putInt("origin-$trimKey", base) }
+        originMs = aligned
+        confident = true
+        if (cue !is Music.Video && enabled) {
+            release()
+            calibration++
+        }
+        position = chartSeconds.coerceIn(start, duration)
+        closeVideoCalibration()
+    }
+
+    fun calibrationVideoMs(chartSeconds: Double, audioOffsetMs: Int = 0): Int {
+        val origin = savedStart()?.plus((music as? Music.Link)?.adjustmentMs ?: 0) ?: originMs
+        return (musicPosition(chartSeconds, origin / 1000.0, modeDelay + trim) + audioOffsetMs)
+            .coerceIn(0L, 172_800_000L).toInt()
+    }
     var calibration by mutableIntStateOf(0)
         private set
     var percent by mutableIntStateOf(-1)
@@ -170,6 +230,7 @@ internal class Transport(
     fun saveLink(url: String, backing: Boolean, adjustment: Int, document: Uri? = null) {
         val parsed = if (document == null) musicUrl(url) ?: return else {
             require(document.scheme == "content")
+            videoDocumentMime = null
             // Only a system document picker result can grant access. Pasted content URIs are not accepted.
             runCatching { resolver.takePersistableUriPermission(document, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             document.toString()
@@ -188,6 +249,7 @@ internal class Transport(
     fun saveChartLink(document: Uri) {
         val scope = chartScope ?: return
         require(document.scheme == "content")
+        videoDocumentMime = null
         runCatching { resolver.takePersistableUriPermission(document, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         val key = "chart-url-$scope"
         val url = document.toString()
@@ -231,13 +293,15 @@ internal class Transport(
             failed = false
             music = next
             trim = prefs.getInt(trimKey, 0).coerceIn(-10000, 10000)
-            links.edit { putString(selectionKey, next?.preferenceKey) }
+            persistSelection(next)
         }
-        if (prepare && next != null && !enabled) toggleMusic(manual = true)
+        if (prepare && next != null) persistSelection(next)
+        if (prepare && next is Music.Video) openVideoCalibration()
+        else if (prepare && next != null && !enabled) toggleMusic(manual = true)
     }
     /** The first tap prefers any cached cut. Selecting a particular entry always tries that cut first. */
     suspend fun preferCached(cue: Music): Boolean {
-        if (chartScope != null || localOnly || !cue.isMix || manualChoice || attempted.isNotEmpty() || music != cue) return false
+        if (localOnly || (cue as? Music.Link)?.chartScope != null || !cue.isMix || manualChoice || attempted.isNotEmpty() || music != cue) return false
         val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             (listOf(cue) + choices).firstOrNull {
                 it.isMix && (RecentWave.has(it) || AudioFiles.buffered(it) || AudioFiles.url(it)?.let(AudioFiles.bgm::has) == true)
@@ -262,7 +326,7 @@ internal class Transport(
     }
 
     fun nextCandidate(cue: Music): Boolean {
-        if (chartScope != null || !enabled || music != cue || (!localOnly && !cue.isMix)) return false
+        if (((cue as? Music.Link)?.chartScope != null && !localOnly) || !enabled || music != cue || (!localOnly && !cue.isMix)) return false
         attempted.add(cue)
         // An automatic retry stays offline. A manual retry may try another complete mix.
         val next = if (localOnly) cached.orEmpty().firstOrNull { it !in attempted }
@@ -297,7 +361,6 @@ internal class Transport(
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(attrs).setOnAudioFocusChangeListener { if (it < 0) pause() }.build()
     private var player: MediaPlayer? = null
-    private var video: RecordingPlayer? = null
     var modeDelay = 0
     var foreground = true
     private var seeking = false
@@ -306,59 +369,6 @@ internal class Transport(
     private var focused = false
     private var previewReturn: Double? = null
     val previewing get() = previewReturn != null
-
-    fun bindRecording(session: RecordingPlayer) {
-        video = session
-        originMs = savedStart() ?: music?.startMs ?: 0
-        confident = savedStart() != null || originMs != 0
-    }
-
-    fun unbindRecording(session: RecordingPlayer) {
-        if (session !== video) return
-        video = null
-        if (music is Music.Video) {
-            ready = false
-            started = false
-        }
-    }
-
-    fun recordingFailed(session: RecordingPlayer) {
-        if (session === video && music is Music.Video && enabled) fail()
-    }
-
-    fun recordingSample(session: RecordingPlayer, cue: Music.Video, state: Int, ms: Int) {
-        if (session !== video || cue != music || !enabled) return
-        if (!ready) {
-            ready = true
-            if (!playing && state != 1 && originMs < 0) session.seek(videoTarget())
-        }
-        if (!foreground || previewing || showSources || showTiming) {
-            if (state == 1) session.pause()
-            return
-        }
-        when (state) {
-            1 -> { // Play pressed inside the embedded player.
-                started = true
-                playing = true
-            }
-            0, 2, 5, -1 -> if (started) {
-                position = chartPosition(ms, originMs / 1000.0, modeDelay + trim).coerceIn(start, duration)
-                started = false
-                playing = false
-            }
-        }
-    }
-
-    private fun videoTarget() = musicPosition(position, originMs / 1000.0, modeDelay + trim).coerceAtLeast(0)
-    fun videoMs() = video?.clock?.position() ?: 0
-
-    fun setVideoOrigin(skipMs: Int) {
-        if (music !is Music.Video) return
-        originMs = -skipMs.coerceIn(0, 86_400_000)
-        confident = true
-        prefs.edit { putInt("origin-$trimKey", originMs) }
-        video?.seek(videoTarget())
-    }
 
     private fun saveOrigin() {
         val cue = music
@@ -376,7 +386,6 @@ internal class Transport(
         trim = next
         if (ready) {
             saveOrigin()
-            if (!playing) video?.seek(videoTarget())
         }
         prefs.edit { putInt(trimKey, trim) }
     }
@@ -410,9 +419,11 @@ internal class Transport(
     fun toggleMusic(delayMs: Int = trim, manual: Boolean = false) {
         val cue = music ?: return
         if (previewing) return
+        if (cue is Music.Video) { openVideoCalibration(); return }
         interacted = true
         cached = null
         val resume = playing
+        if (!enabled && manual) persistSelection(cue)
         attempted.clear()
         manualChoice = manual
         percent = -1
@@ -441,7 +452,7 @@ internal class Transport(
         p.setOnPreparedListener {
             if (it === player) {
                 ready = true
-                if (cue.isMix && !localOnly) links.edit { putString(selectionKey, cue.preferenceKey) }
+                if (cue.isMix && !localOnly && manualChoice) persistSelection(cue)
                 if (playing && !previewing && !requestFocus()) fail()
             }
         }
@@ -486,20 +497,18 @@ internal class Transport(
         // While a remote track buffers, silent chart playback can already begin.
         // The prepared listener acquires focus, then advance() seeks to the current chart time.
         if (position >= duration) position = start
-        if (ready && video == null && !previewing && !requestFocus()) fail()
+        if (ready && !previewing && !requestFocus()) fail()
         playing = true
     }
 
     fun seek(value: Double) {
         pause()
         position = value.coerceIn(start, duration)
-        if (ready) video?.seek(videoTarget())
     }
 
     private fun rewind(target: Double) {
         if (started) {
             runCatching { player?.pause() }
-            video?.pause()
         }
         started = false
         seeking = false
@@ -508,7 +517,6 @@ internal class Transport(
     }
 
     fun pause() {
-        if (!started && ready) video?.pause()
         playing = false
         rewind(position)
         if (focused) audio.abandonAudioFocusRequest(focus)
@@ -518,7 +526,6 @@ internal class Transport(
     fun release() {
         pause()
         ready = false
-        video = null
         val old = player
         player = null
         old?.release()
@@ -529,16 +536,9 @@ internal class Transport(
         val p = player
         val origin = originMs / 1000.0
         val desired = musicPosition(position, origin, delayMs)
-        val clip = video
         val next = when {
             previewing || !ready || ended -> position + delta
-            clip != null && started -> chartPosition(clip.clock.position(), origin, delayMs)
             desired < 0 -> position + delta
-            clip != null -> {
-                started = true
-                clip.play(desired)
-                position
-            }
             p == null -> position + delta
             seeking -> position
             !started && desired >= p.duration -> position + delta
@@ -570,6 +570,7 @@ internal fun rememberTransport(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
                 transport.foreground = false
+                transport.closeVideoCalibration()
                 transport.pause()
             }
             if (event == Lifecycle.Event.ON_RESUME) transport.foreground = true

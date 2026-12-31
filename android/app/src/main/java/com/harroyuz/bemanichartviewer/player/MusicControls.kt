@@ -30,6 +30,7 @@ internal fun MusicButton(t: Transport, delay: Int = t.trim) {
     val cue = t.music
     val color = MaterialTheme.colorScheme.primary
     val text = when {
+        cue is Music.Video -> "校时"
         t.enabled && !t.ready -> "取消"
         t.enabled -> "已开"
         t.failed -> "重试"
@@ -39,11 +40,20 @@ internal fun MusicButton(t: Transport, delay: Int = t.trim) {
     Box(Modifier.width(52.dp).height(40.dp).clip(MaterialTheme.shapes.medium)
         .background(color.copy(alpha = if (t.enabled) .12f else 0f))
         .semantics {
-            contentDescription = if (cue == null) "添加音乐链接" else
-                (if (t.enabled) "关闭音乐" else "开启音乐") + " · " + cue.label
+            contentDescription = when {
+                cue == null -> "添加音源"
+                cue is Music.Video -> "打开视频校时"
+                else -> (if (t.enabled) "关闭音乐" else "开启音乐") + " · " + cue.label
+            }
         }
         .combinedClickable(onLongClickLabel = "选择音源", onLongClick = t::sourceDialog,
-            onClick = { if (cue == null) t.sourceDialog() else t.toggleMusic(delay) }),
+            onClick = {
+                when (cue) {
+                    null -> t.sourceDialog()
+                    is Music.Video -> t.openVideoCalibration()
+                    else -> t.toggleMusic(delay)
+                }
+            }),
         contentAlignment = Alignment.Center) {
         Text("♫ $text", Modifier.fitLabel(), color = if (cue == null) Muted else color, fontSize = 12.sp, maxLines = 1,
             fontWeight = FontWeight.SemiBold)
@@ -53,42 +63,42 @@ internal fun MusicButton(t: Transport, delay: Int = t.trim) {
 @Composable
 internal fun MusicStatus(t: Transport, delay: Int = t.trim) {
     val cue = t.music ?: return
-    if (!t.enabled && !t.failed) return
-    if (t.enabled && cue is Music.Video) RecordingPanel(t, cue)
+    val canVideoCalibrate = t.videoCalibrationAvailable
+    if (!t.enabled && !t.failed && !canVideoCalibrate) return
     Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
-        val source = if (cue is Music.CommunityTrack) "社区 #${cue.number}" else cue.label
+        val source = when (cue) {
+            is Music.Ensemble -> "整曲三轨"
+            is Music.CommunityTrack -> "社区 #${cue.number}"
+            else -> cue.label
+        }
         val detail = when {
-            t.failed && cue is Music.Video -> "YouTube 暂无法播放，点换源"
-            t.failed && cue is Music.Link -> "读取失败，请检查链接或文件格式"
-            t.failed -> "暂不可用，可静音读谱"
+            cue is Music.Video -> "YouTube · 校时"
+            t.failed -> "音源不可用"
+            !t.enabled -> source
             !t.ready -> when (t.percent) {
-                100 -> "解码与校时中…"
-                in 1..99 -> "$source  ${t.percent}% · " + if (t.playing) "就绪后同步" else "可先读谱"
-                else -> if (t.alternate) "正在尝试其他版本 · $source" else "正在准备$source · " + if (t.playing) "就绪后同步" else "可先读谱"
+                100 -> "校时中…"
+                in 1..99 -> "$source ${t.percent}%"
+                else -> "$source · 加载中"
             }
-            cue is Music.Video -> "YouTube · " + if (t.confident) "起点 ${-t.originMs} ms" else "点偏移校时"
-            cue is Music.Excerpt -> {
-                val from = (cue.startMs + delay).coerceAtLeast(0) / 1000
-                "试听  ${from / 60}:${(from % 60).toString().padStart(2, '0')} 起 · ${cue.lengthMs / 1000} 秒"
-            }
-            cue is Music.Ensemble -> "整曲三轨 · 非难度专属 · 无 BGM"
-            cue is Music.Instrument -> "${cue.label} · 非难度专属 · 无 BGM"
-            cue is Music.Link && cue.chartScope != null -> "本谱面自选 · 用户确认音频对应关系"
-            cue is Music.Link && cue.backing -> "独立 BGM + 整曲 Key 音"
-            t.chartScope != null -> "${cue.badge} · 未验证难度匹配"
-            else -> "${cue.badge} · ${if (t.confident) "已对齐" else "建议微调"}  ${t.originMs} ms"
+            cue is Music.Excerpt -> "试听 ${cue.lengthMs / 1000} 秒"
+            cue is Music.Ensemble || cue is Music.Instrument -> "$source · 无伴奏"
+            cue is Music.Link && cue.backing -> "伴奏 + Key 音"
+            cue is Music.Link && cue.chartScope != null -> "本谱面自选"
+            else -> "${cue.badge} · ${if (t.confident) "已对齐" else "微调"}"
         }
         AutoScrollingText(detail, Modifier.weight(1f), color = if (t.failed || t.ready && !t.confident) Orange else Muted, fontSize = 11.sp)
-        if (t.ready) {
-            TextButton({ t.adjust(t.trim - 25) }, Modifier.width(34.dp).semantics { contentDescription = "音乐提前 25 毫秒" },
+        if (t.ready && cue !is Music.Video) {
+            if (!canVideoCalibrate) TextButton({ t.adjust(t.trim - 25) }, Modifier.width(34.dp).semantics { contentDescription = "音乐提前 25 毫秒" },
                 contentPadding = PaddingValues(0.dp)) { Text("−", fontSize = 18.sp) }
             TextButton({ t.pause(); t.showTiming = true }, Modifier.semantics { contentDescription = "调整本曲偏移" },
                 contentPadding = PaddingValues(0.dp)) {
                 Text("${t.trim} ms", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
             }
-            TextButton({ t.adjust(t.trim + 25) }, Modifier.width(34.dp).semantics { contentDescription = "音乐延后 25 毫秒" },
+            if (!canVideoCalibrate) TextButton({ t.adjust(t.trim + 25) }, Modifier.width(34.dp).semantics { contentDescription = "音乐延后 25 毫秒" },
                 contentPadding = PaddingValues(0.dp)) { Text("+", fontSize = 18.sp) }
         }
+        if (canVideoCalibrate) TextButton(t::openVideoCalibration, Modifier.width(68.dp),
+            contentPadding = PaddingValues(0.dp)) { Text("视频校时", fontSize = 12.sp) }
         TextButton(t::sourceDialog, Modifier.width(48.dp), contentPadding = PaddingValues(0.dp)) {
             Text("换源", fontSize = 12.sp)
         }
@@ -100,8 +110,6 @@ internal fun MusicTiming(t: Transport, title: String, modeDelay: Int) {
     val cue = t.music ?: return
     var value by remember(cue) { mutableStateOf(t.trim.toString()) }
     val ms = value.toIntOrNull()?.takeIf { it in -10000..10000 }
-    var videoOrigin by remember(cue) { mutableStateOf((-t.originMs).coerceAtLeast(0).toString()) }
-    val validOrigin = videoOrigin.toIntOrNull()?.takeIf { it in 0..86_400_000 }
     val adjustable = cue is Music.CommunityTrack || cue is Music.Recording && cue.measuredStartMs == null || cue is Music.Link && !cue.backing
     fun close() { t.showTiming = false }
     AlertDialog(onDismissRequest = ::close, title = { Text("本曲校时") }, text = {
@@ -111,12 +119,6 @@ internal fun MusicTiming(t: Transport, title: String, modeDelay: Int) {
             Text(title, maxLines = 2, fontWeight = FontWeight.SemiBold)
             Text("音源起点  ${t.originMs} ms" + if (modeDelay == 0) "" else "  ·  模式延迟  $modeDelay ms",
                 color = Muted, fontSize = 13.sp)
-            if (cue is Music.Video) {
-                OutlinedTextField(videoOrigin, { videoOrigin = it.trim().take(8) }, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("录制中谱面 0 秒的位置（ms）") }, isError = validOrigin == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                TextButton({ videoOrigin = t.videoMs().toString() }) { Text("将当前画面设为谱面起点") }
-            }
             Milliseconds(value, { value = it }, "本曲微调")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 listOf(-100, -10, 10, 100).forEach { step ->
@@ -124,20 +126,20 @@ internal fun MusicTiming(t: Transport, title: String, modeDelay: Int) {
                         contentPadding = PaddingValues(0.dp)) { Text(if (step > 0) "+$step" else step.toString()) }
                 }
             }
-            if (ms != null && cue !is Music.Video) Text("生效起点  ${t.originMs + modeDelay + ms} ms", fontWeight = FontWeight.Medium)
-            Text("正值让音乐晚响。仅应用于本游戏的这首曲子和当前音源，各难度共用。",
+            if (ms != null) Text("生效起点  ${t.originMs + modeDelay + ms} ms", fontWeight = FontWeight.Medium)
+            Text(if (cue is Music.Link && cue.chartScope != null) "正值延后 · 仅本谱面"
+                else "正值延后 · 本曲各难度共用",
                 color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
             Row {
-                TextButton({ value = "0"; if (cue is Music.Video) videoOrigin = cue.skipMs.toString() }) { Text("恢复默认") }
+                TextButton({ value = "0" }) { Text("恢复默认") }
                 if (adjustable) TextButton({ close(); t.measureAgain() }) { Text("重新测算起点") }
             }
         }
     }, confirmButton = {
         TextButton({
             ms?.let(t::adjust)
-            if (cue is Music.Video) validOrigin?.let(t::setVideoOrigin)
             close()
-        }, enabled = ms != null && (cue !is Music.Video || validOrigin != null)) { Text("保存") }
+        }, enabled = ms != null) { Text("保存") }
     }, dismissButton = { TextButton(::close) { Text("取消") } })
 }
 

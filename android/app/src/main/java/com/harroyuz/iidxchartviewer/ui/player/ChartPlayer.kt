@@ -3,6 +3,7 @@ package com.harroyuz.iidxchartviewer.ui.player
 import androidx.activity.compose.BackHandler
 import com.harroyuz.bemanichartviewer.player.MusicButton
 import com.harroyuz.bemanichartviewer.player.MusicStatus
+import com.harroyuz.bemanichartviewer.player.VideoCalibrationDialog
 import com.harroyuz.bemanichartviewer.player.rememberTransport
 import com.harroyuz.bemanichartviewer.player.ScreenAwakeWhilePlaying
 import com.harroyuz.bemanichartviewer.data.MusicIndex
@@ -43,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -199,6 +201,22 @@ internal fun ChartPlayer(
         tailHeight = tailHeight.value,
     )
     val fieldHeight = (geometry.noteHeight(activeSettings.safeWhiteNumber) + tailHeight.value).dp
+    if (t.showVideoCalibration) VideoCalibrationDialog(t) { position, seek, modifier ->
+        val beatState = rememberUpdatedState(data.beatAtSeconds(position.toFloat()).coerceIn(0f, duration))
+        ChartCanvas(
+            data = data, currentBeatState = beatState,
+            speed = safeSpeed, speedMode = safeSpeedMode, greenNumber = safeGreenNumber,
+            keepSpeedAcrossBpm = activeSettings.keepSpeedAcrossBpm,
+            showBarLines = activeSettings.showBarLines, showBpmChanges = activeSettings.showBpmChanges,
+            showMeasureNumbers = activeSettings.showMeasureNumbers, side = activeSettings.side,
+            flip = activeSettings.flip, playOption = activeSettings.safePlayOption,
+            playOption1P = activeSettings.safePlayOption1P, playOption2P = activeSettings.safePlayOption2P,
+            randomMapping1P = activeSettings.safeRandomMapping1P, randomMapping2P = activeSettings.safeRandomMapping2P,
+            tailHeightPx = with(density) { 20.dp.toPx() },
+            onScrubStart = {}, onCurrentBeatChange = { seek(data.secondsAtBeat(it.coerceIn(0f, duration)).toDouble()) },
+            modifier = modifier,
+        )
+    }
     fun finishRotary() {
         previewSettings?.let(onSettingsChange)
         previewSettings = null

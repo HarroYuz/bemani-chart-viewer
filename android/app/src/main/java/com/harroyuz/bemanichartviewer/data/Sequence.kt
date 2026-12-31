@@ -9,7 +9,11 @@ internal class Dance(val chart: ChartData) : ScoreData
 
 // A fret chord is a single hit with multiple lane bits. Zero is an open strum.
 internal data class Hit(val beat: Double, val lanes: Int, val end: Double = beat, val wail: Boolean = false)
-internal data class Laser(val left: Boolean, val start: Double, val from: Float, val end: Double, val to: Float)
+internal data class Laser(
+    val left: Boolean, val start: Double, val from: Float, val end: Double, val to: Float,
+    // Optional source flags distinguish touching but separate phrases from a continuous laser.
+    val phraseStart: Boolean? = null, val phraseEnd: Boolean? = null,
+)
 internal class Sequence(
     val bars: List<Double>,
     tempos: List<TimingEvent>,

@@ -4,7 +4,7 @@ import com.harroyuz.bemanichartviewer.data.Music
 import com.harroyuz.bemanichartviewer.data.Style
 import com.harroyuz.bemanichartviewer.data.chartAudioScope
 import com.harroyuz.bemanichartviewer.data.preferenceKey
-import com.harroyuz.bemanichartviewer.player.cachedChartChoice
+import com.harroyuz.bemanichartviewer.player.cachedChoices
 import com.harroyuz.bemanichartviewer.player.initialAudio
 import com.harroyuz.bemanichartviewer.player.timingKey
 import org.junit.Assert.*
@@ -35,20 +35,25 @@ class ChartAudioScopeTest {
         assertEquals("$song-ensemble-9999", timingKey(song, shared))
     }
 
-    @Test fun unboundChartNeverAutomaticallyChoosesSharedArrangement() {
+    @Test fun lastSongChoiceRestoresCachedAudioAcrossDifficultyWithoutSharingChartFile() {
         val available = listOf(shared, video)
-        assertNull(initialAudio(available, video, whole, null, null, chartScoped = true))
-        assertTrue(cachedChartChoice(null) { true }.isEmpty())
-        assertSame(custom, initialAudio(available, video, whole, custom, null, chartScoped = true))
-        assertEquals(listOf(custom), cachedChartChoice(custom) { true })
-        assertTrue(cachedChartChoice(custom) { false }.isEmpty())
-        // An explicit per-chart opt-in is possible, but does not fall back to a different source.
-        assertSame(shared, initialAudio(available, video, whole, custom, "ensemble", chartScoped = true))
-        assertEquals(listOf(shared), cachedChartChoice(shared) { true })
-        assertTrue(cachedChartChoice(shared) { false }.isEmpty())
-        assertTrue(cachedChartChoice(video) { true }.isEmpty())
-        // Different difficulty has no opt-in and no bound file.
-        assertNull(initialAudio(available, video, whole, null, null, chartScoped = true))
+        assertSame(shared, initialAudio(available, video, whole, null, null, chartScoped = true))
+        assertEquals(listOf(shared), cachedChoices(null, null, available) { true })
+        assertSame(custom, initialAudio(available, video, whole, custom, "chart-local",
+            chartScoped = true, songPreference = "ensemble"))
+        assertSame(whole, initialAudio(available, video, whole, custom, "ensemble",
+            chartScoped = true, songPreference = "link"))
+        // The old explicitly selected scoped ordinary track is a migration fallback, not an
+        // override for the latest song preference.
+        assertSame(shared, initialAudio(available, video, whole, custom, "ensemble",
+            chartScoped = true))
+        // The other difficulty has no local chart file but still inherits the whole song.
+        assertSame(whole, initialAudio(available, video, whole, null, null,
+            chartScoped = true, songPreference = "link"))
+        assertEquals(listOf(custom, shared), cachedChoices(custom, null, available) { true })
+        assertEquals(listOf(shared), cachedChoices(custom, null, available) { it == shared })
+        assertTrue(cachedChoices(custom, null, available) { false }.isEmpty())
+        assertTrue(cachedChoices(video, null, listOf(video)) { true }.isEmpty())
     }
 
     @Test fun nonGtDrChartKeepsOriginalDefaultAndSharedPreferences() {

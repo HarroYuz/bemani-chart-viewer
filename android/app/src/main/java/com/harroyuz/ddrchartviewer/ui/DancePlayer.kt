@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import com.harroyuz.bemanichartviewer.player.MusicButton
 import com.harroyuz.bemanichartviewer.player.MusicStatus
+import com.harroyuz.bemanichartviewer.player.VideoCalibrationDialog
 import com.harroyuz.bemanichartviewer.player.rememberTransport
 import com.harroyuz.bemanichartviewer.player.ScreenAwakeWhilePlaying
 import com.harroyuz.bemanichartviewer.player.previewFieldFraction
@@ -78,6 +79,11 @@ import kotlin.math.*
     var rotaryPointer by remember { mutableStateOf(Offset.Zero) }
     var rootPosition by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
+    if (t.showVideoCalibration) VideoCalibrationDialog(t) { target, seek, modifier ->
+        ChartCanvas(chart, target, settings, modifier) { beatDelta ->
+            seek(timeline.timeAt((timeline.beatAt(target) + beatDelta).coerceIn(0.0, chart.endBeat)))
+        }
+    }
     fun update(next: PlayerSettings) {
         settings = next.normalized()
         preferences.edit().putString(chart.mode.name, PlayerSettingsCodec.encode(settings)).apply()
@@ -110,8 +116,7 @@ import kotlin.math.*
                 }
             }
             if (!expanded) MusicStatus(t)
-            SharedPlayerTimeline(position, timeline.start, timeline.duration, timeline.bpmAt(position), t::seek,
-                onReset = { t.seek(timeline.start) })
+            SharedPlayerTimeline(position, timeline.start, timeline.duration, timeline.bpmAt(position), t::seek)
             Spacer(Modifier.height(8.dp))
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 // Calibrate to the normal configured height; a shortened preview keeps the

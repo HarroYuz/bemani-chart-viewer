@@ -38,16 +38,16 @@ private fun SourceNote(text: String) {
 private fun SourceRow(t: Transport, source: Music) {
     val context = LocalContext.current
     val description = when (source) {
-        is Music.CommunityTrack -> "ZIv #${source.number} · 按需获取音频"
-        is Music.Video -> "${source.id} · 在线播放"
+        is Music.CommunityTrack -> "ZIv #${source.number}"
+        is Music.Video -> "在线校时"
         is Music.Recording -> "Smash Custom Music · ${source.seconds} 秒"
-        is Music.Ensemble -> "GD Data · 整曲三轨，无伴奏；非难度专属"
-        is Music.Instrument -> "GD Data · 当前乐器整曲分轨；非难度专属"
-        is Music.Excerpt -> "BEMANI Fan Site · 自动定位试听片段"
+        is Music.Ensemble -> "鼓、吉他、贝斯 · 无伴奏"
+        is Music.Instrument -> "单乐器 · 无伴奏"
+        is Music.Excerpt -> "官网试听"
         is Music.Link -> when {
-            source.chartScope != null -> "仅在本乐器/难度使用 · 对应关系由用户确认"
-            source.url.startsWith("content:") -> "已选的整曲本地文件"
-            else -> "已保存的 HTTPS 直链"
+            source.chartScope != null -> "本谱面绑定 · 仅缓存音频"
+            source.url.startsWith("content:") -> "本地文件 · 仅缓存音频"
+            else -> "HTTPS 音频"
         }
     }
     val activeLink = t.music as? Music.Link
@@ -62,17 +62,25 @@ private fun SourceRow(t: Transport, source: Music) {
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val title = if (source is Music.Video) "录制 · ${source.chart}" else source.label
-                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
-                val local by produceState(false, source) {
-                    if (source !is Music.Video) value = withContext(Dispatchers.IO) {
-                        availableLocally(source) || (selected && t.localOnly && t.music?.let(::availableLocally) == true)
-                    }
+                val title = when (source) {
+                    is Music.Video -> "录制 · ${source.chart}"
+                    is Music.Ensemble -> "整曲三轨"
+                    else -> source.label
                 }
-                val status = when {
-                    local -> "已缓存"
-                    RecentWave.has(source) || AudioFiles.buffered(source) -> "内存已缓存"
-                    else -> null
+                Text(title, Modifier.weight(1f, fill = false), fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val status by produceState<String?>(null, source, t.ready, selected) {
+                    value = if (source is Music.Video) null else withContext(Dispatchers.IO) {
+                        val local = availableLocally(source) ||
+                            (selected && t.localOnly && t.music?.let(::availableLocally) == true)
+                        if (source is Music.Link && source.url.startsWith("content://") && !source.backing) {
+                            when {
+                                AudioFiles.bgm.has(source.url) -> "音频已缓存"
+                                AudioFiles.buffered(source) -> "仅内存"
+                                else -> "待导入"
+                            }
+                        } else if (local) "可离线" else null
+                    }
                 }
                 if (status != null) Text("  ·  $status", color = colors.primary, fontSize = 11.sp)
             }
@@ -149,23 +157,22 @@ internal fun MusicSources(t: Transport) {
                 when (tab) {
                     0 -> {
                         if (t.chartScope != null) {
-                            SourceNote("GTDR 整曲分轨不区分谱面难度，低难度可能听见额外鼓点或吉他声。默认不自动播放整曲；手动换源仅保存为本谱面的选择。")
-                            SourceNote("如有对应难度的本地音频或录屏，请确认它与当前谱面匹配再绑定。应用不会自动删减整曲中的音符。")
+                            SourceNote("整曲不区分难度；可绑定匹配谱面的本地音频或录屏。")
                             OutlinedButton({ chartChooser.launch(arrayOf("audio/*", "video/*")) },
                                 Modifier.fillMaxWidth()) {
-                                Text(if (t.chartLink == null) "绑定本谱面音频（本地）" else "更换本谱面音频（本地）",
+                                Text(if (t.chartLink == null) "绑定本谱面音频/录屏" else "更换本谱面音频/录屏",
                                     fontSize = 13.sp)
                             }
                             if (t.chartLink != null) TextButton(t::removeChartLink) { Text("移除本谱面绑定") }
                         }
-                        if (audio.isEmpty()) SourceNote("暂未收录独立音频，可搜索玩家录制，或在自选中添加文件和链接。")
+                        if (audio.isEmpty()) SourceNote("暂无音源，可导入本地文件。")
                         audio.forEach { SourceRow(t, it) }
                         if (audio.any { it is Music.CommunityTrack }) {
-                            SourceNote("社区音源按曲名与曲师匹配，可能有不同剪辑。加载失败会尝试其他候选，播放后可点偏移校时。")
+                            SourceNote("社区音源可能有不同剪辑。")
                         }
                     }
                     1 -> {
-                        SourceNote("通过 YouTube 播放器联动读谱，不离线缓存。可用带时间的分享链接跳过片头。")
+                        SourceNote("YouTube 仅用于在线校时，不缓存。")
                         videos.forEach { SourceRow(t, it) }
                         OutlinedButton({
                             val game = when (val name = t.songKey.substringBefore('-')) {
@@ -183,8 +190,8 @@ internal fun MusicSources(t: Transport) {
                         if (t.recording != null) TextButton(t::removeVideo) { Text("移除自选录制") }
                     }
                     else -> {
-                        SourceNote("使用有权播放的音频或录屏。支持 MP3、Ogg、含 AAC 音轨的 MP4 等，只缓存音频。")
-                        if (t.chartScope != null) SourceNote("此处保存的自选音源用于整曲；如需独立绑定本难度，请在“音频”页选本地文件。")
+                        SourceNote("导入有权使用的音频或录屏，仅加密缓存音频。")
+                        if (t.chartScope != null) SourceNote("此处用于整曲，本难度绑定请到音频页。")
                         OutlinedButton({ chooser.launch(arrayOf("audio/*", "video/*")) }, Modifier.fillMaxWidth()) {
                             Text(if (selected == null) "选择音频或录屏" else "更换文件", fontSize = 14.sp)
                         }
@@ -200,7 +207,7 @@ internal fun MusicSources(t: Transport) {
                                 isError = url.isNotBlank() && musicUrl(url) == null && parsedClip == null)
                         }
                         if (parsedClip != null) {
-                            SourceNote("此链接将通过 YouTube 播放器打开，不缓存。")
+                            SourceNote("YouTube 仅在线校时。")
                         } else {
                             if (hasKeys) {
                                 Row(Modifier.fillMaxWidth().clickable { backing = !backing }, verticalAlignment = Alignment.CenterVertically) {
@@ -209,8 +216,8 @@ internal fun MusicSources(t: Transport) {
                                     Text("独立 BGM，与 Key 音合奏", fontSize = 13.sp)
                                 }
                             }
-                            SourceNote(if (backing) "按 DTX 伴奏起点播放。若已有乐器声请关闭合奏。"
-                                else "按谱面与音频节奏自动对齐。正值让音乐晚响。")
+                            SourceNote(if (backing) "已有乐器声时请关闭合奏。"
+                                else "自动对齐；正值延后。")
                             Milliseconds(offset, { offset = it }, if (backing) "伴奏相对偏移" else "额外偏移")
                         }
                         if (link != null) TextButton(t::removeLink) { Text("移除已保存的自选音源") }
@@ -222,7 +229,7 @@ internal fun MusicSources(t: Transport) {
         if (tab != 0) TextButton({
             if (parsedClip != null) t.saveVideo(if (tab == 1) video else url)
             else t.saveLink(url, backing, offset.toInt(), selected)
-        }, enabled = parsedClip != null || tab == 2 && validAudio) { Text("保存并选用") }
+        }, enabled = parsedClip != null || tab == 2 && validAudio) { Text(if (parsedClip != null) "打开校时" else "保存并选用") }
         else TextButton(::close) { Text("关闭") }
     }, dismissButton = {
         if (tab != 0) TextButton(::close) { Text("关闭") }

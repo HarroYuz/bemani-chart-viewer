@@ -40,7 +40,7 @@ internal object Voltex {
         val lasers = mutableListOf<Laser>()
         for (track in 1..8) {
             val notes = tracks.optJSONArray(track.toString()) ?: continue
-            var previous: Pair<Double, Float>? = null
+            var previous: Triple<Double, Float, Boolean>? = null
             for (i in 0 until notes.length()) {
                 val note = notes.getJSONObject(i)
                 val time = note.getJSONArray("time")
@@ -54,11 +54,11 @@ internal object Voltex {
                     val offset = note.getDouble("offset").toFloat().also { require(it.isFinite()) }
                     val x = if (note.optBoolean("is_out_of_bounds")) offset * 2 - .5f else offset
                     // Consecutive points at the same tick are a slam, not duplicate samples.
-                    if (flag != 1) previous?.let { (from, px) ->
+                    if (flag != 1) previous?.let { (from, px, phraseStart) ->
                         require(at >= from)
-                        lasers += Laser(track == 1, from, px, at, x)
+                        lasers += Laser(track == 1, from, px, at, x, phraseStart, flag == 2)
                     }
-                    previous = if (flag == 2) null else at to x
+                    previous = if (flag == 2) null else Triple(at, x, flag == 1)
                 }
             }
         }

@@ -103,14 +103,13 @@ private fun playerStamp(seconds: Double): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SharedPlayerTimeline(position: Double, start: Double, duration: Double, bpm: Double, seek: (Double) -> Unit, onReset: (() -> Unit)? = null) {
+internal fun SharedPlayerTimeline(position: Double, start: Double, duration: Double, bpm: Double, seek: (Double) -> Unit) {
     val length = (duration - start).coerceAtLeast(.001)
     val progress = ((position - start) / length).coerceIn(0.0, 1.0).toFloat()
     Column(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(18.dp)) {
-            Text((if (onReset != null) "↺ " else "") + playerStamp(position - start), color = Muted, fontSize = 10.sp,
-                modifier = Modifier.align(Alignment.CenterStart).then(if (onReset == null) Modifier else
-                    Modifier.clickable(onClick = onReset).semantics { contentDescription = "重置播放位置" }))
+            Text(playerStamp(position - start), color = Muted, fontSize = 10.sp,
+                modifier = Modifier.align(Alignment.CenterStart))
             Text("BPM ${formatPlayerBpm(bpm.toFloat())}", color = NormalBlue, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
             Text(playerStamp(length), color = Muted, fontSize = 10.sp,
