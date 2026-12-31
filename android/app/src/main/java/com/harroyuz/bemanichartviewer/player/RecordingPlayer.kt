@@ -3,6 +3,7 @@ package com.harroyuz.bemanichartviewer.player
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import java.net.URLEncoder
 import androidx.core.net.toUri
 import com.harroyuz.bemanichartviewer.data.VideoLinks
 
@@ -24,25 +25,41 @@ internal class RecordingClock(private val now: () -> Long = { System.nanoTime() 
     fun position() = time + ((now() - at).coerceIn(0L, 210L) * rate).toInt()
 }
 
-/** Wallpaper, controls and playback are provided by YouTube itself. The watch ID is always validated. */
+/** The native app's identity is used as both the base URL/referrer and official API origin. */
 internal fun recordingPage(id: String, origin: String, initialMs: Int = 0): String {
     require(VideoLinks.validId(id))
+    require(origin.startsWith("https://") && origin.substringAfter("https://").matches(Regex("[a-z0-9._-]+")))
+    val encodedOrigin = URLEncoder.encode(origin, "UTF-8")
+    val encodedReferrer = URLEncoder.encode("$origin/", "UTF-8")
+    val src = "https://www.youtube.com/embed/$id?enablejsapi=1&amp;playsinline=1&amp;controls=1" +
+        "&amp;origin=$encodedOrigin&amp;widget_referrer=$encodedReferrer&amp;start=" + initialMs.coerceAtLeast(0) / 1000
     return """
         <!doctype html><html><head>
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <meta name="referrer" content="strict-origin-when-cross-origin">
-        <style>html,body,iframe,#video{width:100%;height:100%;margin:0;border:0;background:#000;display:block}</style>
-        </head><body><div id="video"></div>
+        <style>html,body,iframe{width:100%;height:100%;margin:0;border:0;background:#191b24;display:block;overflow:hidden}</style>
+        </head><body>
+        <iframe id="video" title="YouTube video player" src="$src"
+          referrerpolicy="strict-origin-when-cross-origin"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allowfullscreen></iframe>
         <script>
-        var p=null, ok=false, error=0;
+        var p=null, ok=false, error=0, stage=0, blocked=false;
         function onYouTubeIframeAPIReady(){
-          p=new YT.Player('video',{width:'100%',height:'100%',videoId:'$id',
-            playerVars:{playsinline:1,controls:1,origin:'$origin',widget_referrer:'$origin/',start:${initialMs / 1000}},
-            events:{onReady:function(){ok=true},onError:function(e){error=e.data||1}}});
+          stage=1;
+          try {
+            p=new YT.Player('video',{
+              events:{onReady:function(){ok=true;stage=2},
+              onError:function(e){error=e.data||1},
+              onAutoplayBlocked:function(){blocked=true},
+              onStateChange:function(e){if(e.data===1) blocked=false}}
+            });
+          } catch(e) {error=-2;}
         }
         function sample(){
-          if(!ok) return [error,false];
-          return [error,true,p.getPlayerState(),p.getCurrentTime(),p.getPlaybackRate(),p.getDuration()];
+          if(!ok) return [error,false,-1,0,0,0,stage,blocked];
+          try { return [error,true,p.getPlayerState(),p.getCurrentTime(),p.getPlaybackRate(),p.getDuration(),stage,blocked]; }
+          catch(e){return [error,false,-1,0,0,0,stage,blocked];}
         }
         </script>
         <script src="https://www.youtube.com/iframe_api" onerror="error=-1"></script>
