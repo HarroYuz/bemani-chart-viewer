@@ -47,7 +47,7 @@ internal fun ScorePage(library: LibraryModel.Library, store: LibraryStore, iidx:
     var menu by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     fun reset() { list.requestScrollToItem(0) }
-    BackHandler(query.isNotEmpty()) { query = ""; reset() }
+    BackHandler(LocalBcvPageInteractive.current && query.isNotEmpty()) { query = ""; reset() }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         ScoreHeader("成绩") {
             if (game.modes.size > 1) StylePicker(game.modes, style) { library.switch(it); reset() }

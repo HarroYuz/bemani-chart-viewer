@@ -34,7 +34,7 @@ class BandFocusTest {
             val wave = mix.wav()
             assertEquals(4, wave.frames)
             for (part in styles.indices) {
-                val expected = if (part == selected) 14_000 else 3_000
+                val expected = if (part == selected) 10_000 else 5_000
                 assertEquals(expected, wave.sample(part, 0))
                 assertEquals(-expected, wave.sample(part, 1))
             }

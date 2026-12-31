@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import com.harroyuz.bemanichartviewer.data.chartAudioScope
 import com.harroyuz.bemanichartviewer.data.Game
 import com.harroyuz.bemanichartviewer.data.Music
 import com.harroyuz.bemanichartviewer.data.MusicIndex
@@ -81,11 +82,12 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
             addAll(indexed.filterIsInstance<Music.Video>())
         }
     }
-    val transport = rememberTransport(score, score.duration, cues, "$game-$id", delayMs = options.delay, title = title) {
+    val transport = rememberTransport(score, score.duration, cues, "$game-$id", delayMs = options.delay,
+        title = title, chartScope = chartAudioScope("$game-$id", mode, sheet.code)) {
         score.hits.map { (score.clock.timeAt(it.beat) * 1000).roundToInt() }.toIntArray()
     }
     ScreenAwakeWhilePlaying(transport.playing)
-    val music = transport.music != null
+    val music = transport.music != null || transport.chartScope != null
     val maxBpm = remember(score) { score.clock.bpms.maxOf { it.value } }
     val noteIndex = remember(score) { score.playerNoteIndex() }
     val speed = options.speed / maxBpm
@@ -123,7 +125,7 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
                 val calibrationBudget = if (expanded) minOf(collapsedHeight ?: measuredHeight, measuredHeight) else measuredHeight
                 val available = (calibrationBudget - 46.dp).coerceAtLeast(2.dp)
                 val calibrated = available * (options.fieldHeight / 1000f)
-                val field = (if (expanded) minOf(calibrated, maxHeight * .46f) else calibrated).coerceAtLeast(1.dp)
+                val field = minOf(calibrated, maxHeight * previewFieldFraction(expanded)).coerceAtLeast(1.dp)
                 val calibrationPx = with(density) { calibrated.toPx().coerceAtLeast(1f) }
                 Highway(score, mode, transport, options, speed, upward,
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().height(field).clip(MaterialTheme.shapes.small)
@@ -144,8 +146,8 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
                     if (options.secondary) add(secondaryName(mode))
                 }.joinToString(" · ")
                 SharedPlayerConfig(summary, expanded, ::setExpanded,
+                    maximumPanelHeight = (maxHeight - minOf(calibrated, maxHeight * (if (expanded) .46f else 1f)) - 4.dp).coerceAtLeast(1.dp),
                     modifier = Modifier.align(Alignment.BottomCenter)
-                        .heightIn(max = (maxHeight - field - 4.dp).coerceAtLeast(1.dp))
                         .alpha(if (rotaryKind == null) 1f else 0f)) {
                     Options(mode, music, options, speed,
                         sources = { setExpanded(false); transport.sourceDialog() }, change = ::update,

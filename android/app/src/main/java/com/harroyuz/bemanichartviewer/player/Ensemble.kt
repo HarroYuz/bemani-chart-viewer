@@ -25,8 +25,8 @@ import kotlin.math.abs
  * Mix into the same blocks, so decoding another part does not allocate another whole song.
  */
 internal class BandMix(focus: Style? = null) {
-    // Either three equal thirds, or 70% foreground + 15% for each other instrument.
-    // The focused part gains ~6.4 dB versus the old mix and ~13.4 dB versus each
+    // Either three equal thirds, or 50% foreground + 25% for each other instrument.
+    // The focused part gains ~3.5 dB versus the equal mix and ~6 dB versus each
     // background stem. The weights sum to one so even full-scale in-phase PCM
     // cannot clip; no extra PCM buffers or destructive limiting are needed.
     private val foreground = focus?.let {
@@ -55,7 +55,7 @@ internal class BandMix(focus: Style? = null) {
             for (i in start until finish) {
                 val value = input.get().toInt()
                 val weighted = if (foreground == null) value / 3
-                    else value * (if (parts == foreground) 14 else 3) / 20
+                    else value / (if (parts == foreground) 2 else 4)
                 output.put(i, (output.get(i) + weighted).toShort())
             }
             cursor += finish - start

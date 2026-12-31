@@ -80,6 +80,9 @@ internal object AudioFiles {
             val game = Game.entries.firstOrNull { it.name == owner.substringBefore('-') } ?: continue
             MusicIndex.options(game, owner.substringAfter('-')).mapNotNull(::url).forEach { sources[it] = owner }
             links.getString("url-$owner", null)?.let { sources[it] = owner }
+            links.all.forEach { (key, value) ->
+                if (key.startsWith("chart-url-$owner-") && value is String) sources[value] = owner
+            }
         }
         bgm.updatePins(owners, sources.keys)
         // A user may star a song after playing it with the regular disk limit set to zero.

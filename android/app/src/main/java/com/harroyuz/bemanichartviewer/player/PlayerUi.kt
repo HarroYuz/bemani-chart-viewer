@@ -1,6 +1,15 @@
 package com.harroyuz.bemanichartviewer.player
 
 import android.view.View
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -13,6 +22,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +43,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import com.harroyuz.bemanichartviewer.ui.LocalBcvVisualEffectsDisabled
 import androidx.compose.ui.unit.sp
 import com.harroyuz.ddrchartviewer.ui.AutoScrollingText
 import com.harroyuz.iidxchartviewer.ui.player.formatPlayerBpm
@@ -120,11 +136,29 @@ internal fun SharedPlayerKey(label: String, description: String, playingKey: Boo
     }
 }
 
+/** Only the visible viewport animates. Scroll speed, note positions and seek remain immediate. */
+@Composable
+internal fun previewFieldFraction(expanded: Boolean): Float {
+    val target = if (expanded) .46f else 1f
+    if (LocalBcvVisualEffectsDisabled.current) return target
+    val fraction by animateFloatAsState(target, tween(160), label = "preview-viewport")
+    return fraction
+}
+
 @Composable
 internal fun SharedPlayerConfig(summary: String, expanded: Boolean, onExpanded: (Boolean) -> Unit,
-                                modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+                                maximumPanelHeight: Dp, modifier: Modifier = Modifier,
+                                content: @Composable ColumnScope.() -> Unit) {
+    val disabled = LocalBcvVisualEffectsDisabled.current
+    // Retain the expanded measurement for exit, as the IIDX panel does. If the maximum
+    // height were reduced immediately, AnimatedVisibility would have nothing left to shrink.
+    var expandedHeightLimit by remember { mutableStateOf(maximumPanelHeight) }
+    LaunchedEffect(expanded, maximumPanelHeight) {
+        if (expanded) expandedHeightLimit = maximumPanelHeight
+    }
+    val heightLimit = if (expanded || disabled) maximumPanelHeight else expandedHeightLimit
     val shape = RoundedCornerShape(10.dp)
-    Column(modifier.fillMaxWidth().clip(shape).background(Panel)
+    Column(modifier.fillMaxWidth().heightIn(max = heightLimit).clip(shape).background(Panel)
         .border(1.dp, Color(0xFFD8D6E1), shape)) {
         Row(Modifier.fillMaxWidth().clickable { onExpanded(!expanded) }
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -136,7 +170,11 @@ internal fun SharedPlayerConfig(summary: String, expanded: Boolean, onExpanded: 
             Text(if (expanded) "▼" else "▲", color = Muted, fontWeight = FontWeight.Bold, fontSize = 12.sp,
                 modifier = Modifier.padding(start = 4.dp))
         }
-        if (expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = if (disabled) EnterTransition.None else expandVertically(tween(160)) + fadeIn(tween(120)),
+            exit = if (disabled) ExitTransition.None else shrinkVertically(tween(160)) + fadeOut(tween(100)),
+        ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 10.dp, vertical = 4.dp), content = content)
         }

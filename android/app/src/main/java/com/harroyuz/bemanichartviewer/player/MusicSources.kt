@@ -41,12 +41,18 @@ private fun SourceRow(t: Transport, source: Music) {
         is Music.CommunityTrack -> "ZIv #${source.number} · 按需获取音频"
         is Music.Video -> "${source.id} · 在线播放"
         is Music.Recording -> "Smash Custom Music · ${source.seconds} 秒"
-        is Music.Ensemble -> "GD Data · 鼓、吉他、贝斯，无伴奏"
-        is Music.Instrument -> "GD Data · 仅当前乐器 Key 音"
+        is Music.Ensemble -> "GD Data · 整曲三轨，无伴奏；非难度专属"
+        is Music.Instrument -> "GD Data · 当前乐器整曲分轨；非难度专属"
         is Music.Excerpt -> "BEMANI Fan Site · 自动定位试听片段"
-        is Music.Link -> if (source.url.startsWith("content:")) "已选的本地文件" else "已保存的 HTTPS 直链"
+        is Music.Link -> when {
+            source.chartScope != null -> "仅在本乐器/难度使用 · 对应关系由用户确认"
+            source.url.startsWith("content:") -> "已选的整曲本地文件"
+            else -> "已保存的 HTTPS 直链"
+        }
     }
-    val selected = t.music == source || (source is Music.Link && t.music is Music.Link && t.localOnly)
+    val activeLink = t.music as? Music.Link
+    val selected = t.music == source || (source is Music.Link && activeLink != null && t.localOnly &&
+        source.url == activeLink.url && source.chartScope == activeLink.chartScope)
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
         .background(if (selected) colors.primary.copy(alpha = .08f) else colors.surface)
@@ -82,11 +88,12 @@ internal fun MusicSources(t: Transport) {
     val context = LocalContext.current
     val link = t.link
     val videos = (listOfNotNull(t.recording) + t.choices.filterIsInstance<Music.Video>()).distinctBy { it.id }
-    val audio = t.choices.filterNot { it is Music.Video } + listOfNotNull(link)
+    val audio = listOfNotNull(t.chartLink) + t.choices.filterNot { it is Music.Video } + listOfNotNull(link)
     val hasKeys = audio.any { it is Music.Instrument }
     var tab by remember(t) { mutableIntStateOf(when {
         t.music is Music.Video -> 1
-        t.music is Music.Link && t.failed || audio.isEmpty() -> 2
+        t.music is Music.Link && t.failed && (t.music as Music.Link).chartScope == null ||
+            audio.isEmpty() && t.chartScope == null -> 2
         else -> 0
     }) }
     var video by remember(t) { mutableStateOf(t.recording?.let(VideoLinks::watch).orEmpty()) }
@@ -99,6 +106,9 @@ internal fun MusicSources(t: Transport) {
             document = uri
             url = ""
         }
+    }
+    val chartChooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri?.scheme == "content") t.saveChartLink(uri)
     }
     val selected = document
     val filename by produceState<String?>(null, selected) {
@@ -138,6 +148,16 @@ internal fun MusicSources(t: Transport) {
                 verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 when (tab) {
                     0 -> {
+                        if (t.chartScope != null) {
+                            SourceNote("GTDR 整曲分轨不区分谱面难度，低难度可能听见额外鼓点或吉他声。默认不自动播放整曲；手动换源仅保存为本谱面的选择。")
+                            SourceNote("如有对应难度的本地音频或录屏，请确认它与当前谱面匹配再绑定。应用不会自动删减整曲中的音符。")
+                            OutlinedButton({ chartChooser.launch(arrayOf("audio/*", "video/*")) },
+                                Modifier.fillMaxWidth()) {
+                                Text(if (t.chartLink == null) "绑定本谱面音频（本地）" else "更换本谱面音频（本地）",
+                                    fontSize = 13.sp)
+                            }
+                            if (t.chartLink != null) TextButton(t::removeChartLink) { Text("移除本谱面绑定") }
+                        }
                         if (audio.isEmpty()) SourceNote("暂未收录独立音频，可搜索玩家录制，或在自选中添加文件和链接。")
                         audio.forEach { SourceRow(t, it) }
                         if (audio.any { it is Music.CommunityTrack }) {
@@ -164,6 +184,7 @@ internal fun MusicSources(t: Transport) {
                     }
                     else -> {
                         SourceNote("使用有权播放的音频或录屏。支持 MP3、Ogg、含 AAC 音轨的 MP4 等，只缓存音频。")
+                        if (t.chartScope != null) SourceNote("此处保存的自选音源用于整曲；如需独立绑定本难度，请在“音频”页选本地文件。")
                         OutlinedButton({ chooser.launch(arrayOf("audio/*", "video/*")) }, Modifier.fillMaxWidth()) {
                             Text(if (selected == null) "选择音频或录屏" else "更换文件", fontSize = 14.sp)
                         }

@@ -24,8 +24,8 @@ android {
         applicationId = "com.harroyuz.bemanichartviewer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.4.3"
+        versionCode = 8
+        versionName = "0.4.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -135,5 +135,20 @@ tasks.register<JavaExec>("auditScores") {
     doFirst {
         classpath = tasks.named<Test>("testDebugUnitTest").get().classpath
         args(providers.gradleProperty("fixtures").get())
+    }
+}
+
+// Compare authorized local difficulty-pair charts without loading or rendering music.
+tasks.register<JavaExec>("auditGtdrDifficulty") {
+    dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
+    mainClass.set("com.harroyuz.bemanichartviewer.GtdrDifficultyAudit")
+    doFirst {
+        classpath = tasks.named<Test>("testDebugUnitTest").get().classpath
+        args(
+            providers.gradleProperty("instrument").get(),
+            providers.gradleProperty("lowerDtx").get(),
+            providers.gradleProperty("higherDtx").get(),
+            providers.gradleProperty("toleranceMs").orElse("5").get(),
+        )
     }
 }

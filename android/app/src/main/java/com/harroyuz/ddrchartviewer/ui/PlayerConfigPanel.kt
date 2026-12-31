@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.harroyuz.ddrchartviewer.domain.*
 import java.util.Locale
@@ -35,10 +36,10 @@ internal fun PlayerSettings.summary(mode: PlayMode): String = buildList {
 internal fun PlayerConfigPanel(
     settings: PlayerSettings, mode: PlayMode, expanded: Boolean, onExpanded: (Boolean) -> Unit,
     onChange: (PlayerSettings) -> Unit, onRotaryStart: (PlayerNumber, Offset) -> Unit,
-    onRotaryMove: (Offset) -> Unit, onRotaryEnd: () -> Unit, modifier: Modifier = Modifier,
+    onRotaryMove: (Offset) -> Unit, onRotaryEnd: () -> Unit, maximumPanelHeight: Dp, modifier: Modifier = Modifier,
 ) {
     val useRealSpeed = settings.speedMode == SpeedMode.REAL_SPEED
-    SharedPlayerConfig(settings.summary(mode), expanded, onExpanded, modifier) {
+    SharedPlayerConfig(settings.summary(mode), expanded, onExpanded, maximumPanelHeight, modifier) {
         Text("静音预览 · 长按数值旋转调节", color = Muted, fontSize = 10.sp,
             modifier = Modifier.padding(bottom = 4.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

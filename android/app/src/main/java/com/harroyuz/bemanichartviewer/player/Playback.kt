@@ -65,16 +65,19 @@ internal fun timingKey(songKey: String, music: Music?): String {
         is Music.Instrument -> music.style.code
         null -> "silent"
     }
-    return "$songKey-${music?.preferenceKey}-$id"
+    val scope = (music as? Music.Link)?.chartScope ?: songKey
+    return "$scope-${music?.preferenceKey}-$id"
 }
 
 /** One clock for all four games. All positions, including DDR stops, are in chart seconds. */
 internal class Transport(
     context: Context, val start: Double, val duration: Double, val choices: List<Music>,
     initialPosition: Double = start, val songKey: String, val title: String = "",
+    val chartScope: String? = null,
 ) {
     private val prefs = context.getSharedPreferences("music-trim", 0)
     private val links = context.getSharedPreferences("music-sources", 0)
+    private val selectionKey = "source-${chartScope ?: songKey}"
     private fun custom(url: String, backing: Boolean, adjustment: Int): Music.Link {
         val keys = choices.filterIsInstance<Music.Instrument>().firstOrNull()
         val ensemble = choices.filterIsInstance<Music.Ensemble>().firstOrNull { it.id == keys?.id }
@@ -91,9 +94,14 @@ internal class Transport(
         custom(it, links.getBoolean("backing-$songKey", false), links.getInt("adjust-$songKey", 0))
     })
         private set
+    var chartLink by mutableStateOf(chartScope?.let { scope ->
+        links.getString("chart-url-$scope", null)?.takeIf { it.startsWith("content://") }?.let {
+            Music.Link(it, false, adjustmentMs = links.getInt("chart-adjust-$scope", 0), chartScope = scope)
+        }
+    })
+        private set
     var music by mutableStateOf<Music?>(
-        (listOfNotNull(recording, link) + choices).firstOrNull { it.preferenceKey == links.getString("source-$songKey", null) }
-            ?: choices.firstOrNull() ?: link ?: recording
+        initialAudio(choices, recording, link, chartLink, links.getString(selectionKey, null), chartScope != null)
     )
         private set
     private val attempted = mutableSetOf<Music>()
@@ -104,10 +112,12 @@ internal class Transport(
 
     /** Never initiate a remote request or move the playhead on entering a chart. */
     suspend fun enableCached() {
-        val preferred = music?.takeIf { links.getString("source-$songKey", null) == it.preferenceKey }
+        val preferred = if (chartScope != null) music else
+            music?.takeIf { links.getString(selectionKey, null) == it.preferenceKey }
         val custom = link
         val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            cachedChoices(preferred, custom, choices, ::availableLocally)
+            if (chartScope != null) cachedChartChoice(preferred, ::availableLocally)
+            else cachedChoices(preferred, custom, choices, ::availableLocally)
         }
         if (interacted || enabled || previewing || candidates.isEmpty()) return
         cached = candidates
@@ -142,16 +152,16 @@ internal class Transport(
     }
 
     fun removeVideo() {
-        if (music == recording) select(choices.firstOrNull() ?: link, prepare = false)
+        if (music == recording) select(if (chartScope != null) chartLink else choices.firstOrNull() ?: link, prepare = false)
         recording = null
         links.edit { remove("video-$songKey") }
         showSources = false
     }
 
-    private fun dropLink(url: String) {
+    private fun dropLink(url: String, bindingKey: String = "url-$songKey") {
         AudioFiles.forget(url)
         if (url.startsWith("content://") && links.all.none { (key, value) ->
-                key.startsWith("url-") && key != "url-$songKey" && value == url
+                (key.startsWith("url-") || key.startsWith("chart-url-")) && key != bindingKey && value == url
             }) {
             runCatching { resolver.releasePersistableUriPermission(url.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
@@ -173,8 +183,36 @@ internal class Transport(
         }
         select(link)
     }
+    /** The user chooses a local audio/recording they know corresponds to this difficulty.
+     * Keep it separate from the existing whole-song links and never imply verification. */
+    fun saveChartLink(document: Uri) {
+        val scope = chartScope ?: return
+        require(document.scheme == "content")
+        runCatching { resolver.takePersistableUriPermission(document, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val key = "chart-url-$scope"
+        val url = document.toString()
+        chartLink?.url?.takeIf { it != url }?.let { dropLink(it, key) }
+        chartLink = Music.Link(url, false, chartScope = scope)
+        links.edit { putString(key, url); putInt("chart-adjust-$scope", 0) }
+        select(chartLink)
+    }
+
+    fun removeChartLink() {
+        val scope = chartScope ?: return
+        val previous = chartLink ?: return
+        if (music == previous) select(null, prepare = false)
+        dropLink(previous.url, "chart-url-$scope")
+        chartLink = null
+        links.edit {
+            remove("chart-url-$scope")
+            remove("chart-adjust-$scope")
+        }
+        showSources = false
+    }
+
     fun removeLink() {
-        if (music is Music.Link) select(choices.firstOrNull() ?: recording, prepare = false)
+        if (music is Music.Link && (music as Music.Link).chartScope == null)
+            select(if (chartScope != null) chartLink else choices.firstOrNull() ?: recording, prepare = false)
         link?.url?.let(::dropLink)
         link = null
         links.edit {
@@ -193,13 +231,13 @@ internal class Transport(
             failed = false
             music = next
             trim = prefs.getInt(trimKey, 0).coerceIn(-10000, 10000)
-            links.edit { putString("source-$songKey", next?.preferenceKey) }
+            links.edit { putString(selectionKey, next?.preferenceKey) }
         }
         if (prepare && next != null && !enabled) toggleMusic(manual = true)
     }
     /** The first tap prefers any cached cut. Selecting a particular entry always tries that cut first. */
     suspend fun preferCached(cue: Music): Boolean {
-        if (localOnly || !cue.isMix || manualChoice || attempted.isNotEmpty() || music != cue) return false
+        if (chartScope != null || localOnly || !cue.isMix || manualChoice || attempted.isNotEmpty() || music != cue) return false
         val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             (listOf(cue) + choices).firstOrNull {
                 it.isMix && (RecentWave.has(it) || AudioFiles.buffered(it) || AudioFiles.url(it)?.let(AudioFiles.bgm::has) == true)
@@ -224,7 +262,7 @@ internal class Transport(
     }
 
     fun nextCandidate(cue: Music): Boolean {
-        if (!enabled || music != cue || (!localOnly && !cue.isMix)) return false
+        if (chartScope != null || !enabled || music != cue || (!localOnly && !cue.isMix)) return false
         attempted.add(cue)
         // An automatic retry stays offline. A manual retry may try another complete mix.
         val next = if (localOnly) cached.orEmpty().firstOrNull { it !in attempted }
@@ -403,7 +441,7 @@ internal class Transport(
         p.setOnPreparedListener {
             if (it === player) {
                 ready = true
-                if (cue.isMix && !localOnly) links.edit { putString("source-$songKey", cue.preferenceKey) }
+                if (cue.isMix && !localOnly) links.edit { putString(selectionKey, cue.preferenceKey) }
                 if (playing && !previewing && !requestFocus()) fail()
             }
         }
@@ -520,11 +558,11 @@ internal class Transport(
 @Composable
 internal fun rememberTransport(
     chart: Any, duration: Double, choices: List<Music>, songKey: String, start: Double = 0.0,
-    initialPosition: Double = start, delayMs: Int? = null, title: String, notes: () -> IntArray,
+    initialPosition: Double = start, delayMs: Int? = null, title: String, chartScope: String? = null, notes: () -> IntArray,
 ): Transport {
     val context = LocalContext.current
-    val transport = remember(chart, choices, context, songKey) {
-        Transport(context, start, duration, focusCurrentInstrument(choices), initialPosition, songKey, title)
+    val transport = remember(chart, choices, context, songKey, chartScope) {
+        Transport(context, start, duration, focusCurrentInstrument(choices), initialPosition, songKey, title, chartScope)
     }
     val music = transport.music
     val lifecycle = LocalLifecycleOwner.current.lifecycle

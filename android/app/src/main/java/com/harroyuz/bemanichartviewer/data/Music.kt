@@ -28,19 +28,30 @@ internal sealed interface Music {
         val url: String, val backing: Boolean, override val startMs: Int = 0,
         val band: String? = null, val instrument: Style? = null, val adjustmentMs: Int = 0,
         val focus: Style? = null, // A full ensemble may feature the current instrument; not a single stem.
+        val chartScope: String? = null, // User-confirmed local audio for this particular style/difficulty.
     ) : Music {
-        override val label get() = if (backing) "伴奏 + Key 音" else "自选音乐"
+        override val label get() = when {
+            chartScope != null -> "本谱面自选"
+            backing -> "伴奏 + Key 音"
+            else -> "自选音乐"
+        }
     }
     data class Instrument(val id: String, val style: Style, override val startMs: Int) : Music {
-        override val label get() = "${style.label}分轨"
+        override val label get() = "${style.label}整曲分轨"
     }
     data class Ensemble(val id: String, override val startMs: Int, val focus: Style? = null) : Music {
-        override val label get() = "三轨合奏"
+        override val label get() = "整曲三轨合奏"
     }
     data class Excerpt(val file: String, override val startMs: Int, val lengthMs: Int) : Music {
         override val label get() = "官网试听 ${lengthMs / 1000} 秒"
     }
 }
+
+/** Stable local-audio binding including both selected instrument and difficulty. */
+internal fun chartAudioScope(songKey: String, style: Style, chartCode: String): String? =
+    if (songKey.startsWith("GTDR-") && style in Game.GTDR.modes && chartCode.isNotBlank())
+        "$songKey-${style.name}-$chartCode"
+    else null
 
 /** Only a chart with an actual selected instrument receives a focused ensemble.
  * Cross-game mappings have no instrument cue and retain the original balanced mix. */
@@ -81,7 +92,7 @@ internal val Music.preferenceKey get() = when (this) {
     is Music.Ensemble -> "ensemble"
     is Music.Instrument -> "instrument"
     is Music.Excerpt -> "excerpt"
-    is Music.Link -> "link"
+    is Music.Link -> if (chartScope != null) "chart-local" else "link"
 }
 
 internal val Music.badge get() = when (this) {
@@ -91,7 +102,7 @@ internal val Music.badge get() = when (this) {
     is Music.Ensemble -> "合奏"
     is Music.Excerpt -> "试听"
     is Music.Instrument -> "分轨"
-    is Music.Link -> "自选"
+    is Music.Link -> if (chartScope != null) "本谱面" else "自选"
 }
 
 internal val Music?.isMix get() = this is Music.Recording || this is Music.CommunityTrack

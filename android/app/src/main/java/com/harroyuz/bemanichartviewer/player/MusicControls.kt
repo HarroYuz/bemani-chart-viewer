@@ -71,9 +71,11 @@ internal fun MusicStatus(t: Transport, delay: Int = t.trim) {
                 val from = (cue.startMs + delay).coerceAtLeast(0) / 1000
                 "试听  ${from / 60}:${(from % 60).toString().padStart(2, '0')} 起 · ${cue.lengthMs / 1000} 秒"
             }
-            cue is Music.Ensemble -> "三轨合奏 · 无 BGM"
-            cue is Music.Instrument -> "${cue.label} · 无 BGM"
-            cue is Music.Link && cue.backing -> "独立 BGM + Key 音"
+            cue is Music.Ensemble -> "整曲三轨 · 非难度专属 · 无 BGM"
+            cue is Music.Instrument -> "${cue.label} · 非难度专属 · 无 BGM"
+            cue is Music.Link && cue.chartScope != null -> "本谱面自选 · 用户确认音频对应关系"
+            cue is Music.Link && cue.backing -> "独立 BGM + 整曲 Key 音"
+            t.chartScope != null -> "${cue.badge} · 未验证难度匹配"
             else -> "${cue.badge} · ${if (t.confident) "已对齐" else "建议微调"}  ${t.originMs} ms"
         }
         AutoScrollingText(detail, Modifier.weight(1f), color = if (t.failed || t.ready && !t.confident) Orange else Muted, fontSize = 11.sp)

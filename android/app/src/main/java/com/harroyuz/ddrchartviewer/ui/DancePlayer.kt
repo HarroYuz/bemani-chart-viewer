@@ -7,6 +7,7 @@ import com.harroyuz.bemanichartviewer.player.MusicButton
 import com.harroyuz.bemanichartviewer.player.MusicStatus
 import com.harroyuz.bemanichartviewer.player.rememberTransport
 import com.harroyuz.bemanichartviewer.player.ScreenAwakeWhilePlaying
+import com.harroyuz.bemanichartviewer.player.previewFieldFraction
 import com.harroyuz.bemanichartviewer.player.SharedPlayerStats
 import com.harroyuz.bemanichartviewer.player.SharedPlayerTimeline
 import com.harroyuz.bemanichartviewer.player.SharedPlayerKey
@@ -121,7 +122,7 @@ import kotlin.math.*
                 val available = (calibrationBudget - 46.dp).coerceAtLeast(2.dp)
                 val tail = minOf(44.dp, available / 3)
                 val calibrated = tail + playerFieldHeight((available - tail).value, settings.fieldHeight).dp
-                val field = (if (expanded) minOf(calibrated, maxHeight * .46f) else calibrated).coerceAtLeast(1.dp)
+                val field = minOf(calibrated, maxHeight * previewFieldFraction(expanded)).coerceAtLeast(1.dp)
                 val calibrationPx = with(density) { calibrated.toPx() }
                 ChartCanvas(chart, position, settings, Modifier.align(Alignment.TopCenter).height(field).fillMaxWidth(),
                     calibrationHeightPx = calibrationPx) { beatDelta ->
@@ -150,7 +151,8 @@ import kotlin.math.*
                             })
                         }
                     }, onRotaryEnd = ::finishRotary,
-                    modifier = Modifier.align(Alignment.BottomCenter).heightIn(max = (maxHeight - field - 4.dp).coerceAtLeast(1.dp)).alpha(if (rotaryKind == null) 1f else 0f))
+                    maximumPanelHeight = (maxHeight - minOf(calibrated, maxHeight * (if (expanded) .46f else 1f)) - 4.dp).coerceAtLeast(1.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).alpha(if (rotaryKind == null) 1f else 0f))
             }
         }
         if (rotaryKind != null) {

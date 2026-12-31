@@ -15,7 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -46,6 +46,10 @@ import com.harroyuz.ddrchartviewer.ui.Jacket
 import com.harroyuz.iidxchartviewer.ui.catalog.FilterSummaryRow
 import com.harroyuz.iidxchartviewer.ui.catalog.FunnelIcon
 import com.harroyuz.iidxchartviewer.ui.components.FavoriteButton
+import com.harroyuz.iidxchartviewer.ui.motion.LocalBrowseMotion
+import com.harroyuz.iidxchartviewer.ui.motion.browseCatalogChrome
+import com.harroyuz.iidxchartviewer.ui.motion.browseCatalogItem
+import com.harroyuz.iidxchartviewer.ui.motion.browseSharedBounds
 import com.harroyuz.iidxchartviewer.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,11 +83,14 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore, visualE
         filters = Filters()
         resetScroll()
     }
-    BackHandler(filtering || query.isNotEmpty()) {
+    BackHandler(LocalBcvPageInteractive.current && (filtering || query.isNotEmpty())) {
         if (filtering) filtering = false
         else { query = ""; resetScroll() }
     }
+    val movingSongKey = LocalBrowseMotion.current?.movingSongKey
+    val movingIndex = remember(results, movingSongKey) { results.indexOfFirst { bcvSongMotionKey(game, it.song) == movingSongKey } }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        Column(Modifier.browseCatalogChrome()) {
         ScoreHeader("曲库") {
             if (game == Game.SDVX) Text("SOUND VOLTEX", Modifier.widthIn(max = 150.dp).fitLabel(),
                 color = game.accent, style = MaterialTheme.typography.labelLarge)
@@ -124,12 +131,7 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore, visualE
                 TextButton({ library.refresh() }) { Text("重试") }
             }
         }
-        if (source == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(library.status ?: "暂无本地曲库", color = Muted)
-            }
-            return@Column
-        }
+        if (source != null) {
         FilterSummaryRow(
             browserFilterSummary(filters), filtering, ::resetFilters, horizontalPadding = 0.dp,
         )
@@ -164,6 +166,14 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore, visualE
                 Text(if (descending) "降序 ↓" else "升序 ↑")
             }
         }
+        }
+        }
+        if (source == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(library.status ?: "暂无本地曲库", color = Muted)
+            }
+            return@Column
+        }
         if (results.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("没有找到匹配曲目", style = MaterialTheme.typography.titleMedium)
@@ -172,11 +182,19 @@ internal fun Browser(library: LibraryModel.Library, store: LibraryStore, visualE
         }
         LazyColumn(state = scroll, verticalArrangement = Arrangement.spacedBy(9.dp),
             contentPadding = PaddingValues(bottom = 18.dp)) {
-            items(results, key = { it.song.id }) { match ->
+            itemsIndexed(results, key = { _, match -> match.song.id }) { index, match ->
                 val song = match.song
-                SongCard(song, match.hits, game, store, local, board, song.id in library.stars, { library.favorite(song.id) }) {
-                    focus.clearFocus()
-                    library.open(song, it)
+                val songKey = bcvSongMotionKey(game, song)
+                val motion = LocalBrowseMotion.current
+                Box(Modifier.browseCatalogItem(songKey, aboveSelected = index < movingIndex)) {
+                    CompositionLocalProvider(LocalBrowseMotion provides motion?.takeIf {
+                        it.movingSongKey == null || it.movingSongKey == songKey
+                    }) {
+                        SongCard(song, match.hits, game, store, local, board, song.id in library.stars, { library.favorite(song.id) }) {
+                            focus.clearFocus()
+                            library.open(song, it)
+                        }
+                    }
                 }
             }
         }
@@ -204,12 +222,14 @@ internal fun StylePicker(modes: List<Style>, selected: Style, onSelect: (Style) 
 private fun SongCard(song: Track, hits: List<Sheet>, game: Game, store: LibraryStore, local: MusicAvailability, board: ScoreBoard?, favorite: Boolean,
                      toggle: () -> Unit, open: (Sheet) -> Unit) {
     val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
-    Surface(shape = MaterialTheme.shapes.medium, color = CardSurface, border = BorderStroke(1.dp, Outline)) {
+    val songKey = bcvSongMotionKey(game, song)
+    Surface(modifier = Modifier.browseSharedBounds("song-surface:$songKey"),
+        shape = MaterialTheme.shapes.medium, color = CardSurface, border = BorderStroke(1.dp, Outline)) {
         Column(Modifier.fillMaxWidth().combinedClickable(onClick = { open(hits.maxBy { it.level }) },
             onLongClickLabel = "复制曲名", onLongClick = { clipboard.setPrimaryClip(ClipData.newPlainText("曲名", song.title)) })
             .padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Jacket(song.jacket, song.title, store.jackets, Modifier.size(58.dp))
+                Jacket(song.jacket, song.title, store.jackets, Modifier.size(58.dp).browseSharedBounds("jacket:$songKey"))
                 Spacer(Modifier.width(11.dp))
                 Column(Modifier.weight(1f)) {
                     val badge = when {
@@ -226,15 +246,17 @@ private fun SongCard(song: Track, hits: List<Sheet>, game: Game, store: LibraryS
                     val audio = local.badge(song.id, source)?.let { "  ♫ $it" }.orEmpty()
                     AutoScrollingText(song.version + badge + tempo + audio, color = game.accent, fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold, lineHeight = 15.sp)
-                    AutoScrollingText(song.title, style = MaterialTheme.typography.titleMedium, color = Ink)
-                    AutoScrollingText(song.artist.ifBlank { "曲师未收录" }, color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+                    AutoScrollingText(song.title, Modifier.fillMaxWidth().browseSharedBounds("title:$songKey"),
+                        style = MaterialTheme.typography.titleMedium, color = Ink)
+                    AutoScrollingText(song.artist.ifBlank { "曲师未收录" }, Modifier.fillMaxWidth().browseSharedBounds("artist:$songKey"),
+                        color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
                 }
-                FavoriteButton(favorite, toggle)
+                FavoriteButton(favorite, toggle, Modifier.browseSharedBounds("favorite:$songKey", stable = true))
             }
             Spacer(Modifier.height(9.dp))
             Grades(hits, null, scores = board?.let { scores ->
                 hits.associateWith { scores.linked[it.key(song.id)] }.takeIf { map -> map.values.any { it != null } }
-            }, open = open)
+            }, motionKey = songKey, open = open)
         }
     }
 }
@@ -255,7 +277,8 @@ internal fun tint(sheet: Sheet): Color = when (sheet.label) {
 }
 
 @Composable
-internal fun Grades(sheets: List<Sheet>, selected: Sheet?, scores: Map<Sheet, ResultRow?>? = null, open: (Sheet) -> Unit) {
+internal fun Grades(sheets: List<Sheet>, selected: Sheet?, scores: Map<Sheet, ResultRow?>? = null,
+                    motionKey: String? = null, open: (Sheet) -> Unit) {
     val dance = sheets.firstOrNull()?.isDance() == true
     val showLabel = !dance || selected != null
     val band = sheets.firstOrNull()?.style in Game.GTDR.modes
@@ -276,9 +299,9 @@ internal fun Grades(sheets: List<Sheet>, selected: Sheet?, scores: Map<Sheet, Re
                 },
                 border = if (dance) BorderStroke(if (active) 2.dp else 1.dp,
                     if (active) accent else accent.copy(.45f)) else null,
-                modifier = Modifier.weight(1f).semantics {
-                    contentDescription = "${sheet.style.label} $label ${sheet.caption}"
-                }) {
+                modifier = Modifier.weight(1f)
+                    .browseSharedBounds(motionKey?.let { bcvDifficultyMotionKey(it, sheet) }, overlayZ = 1f)
+                    .semantics { contentDescription = "${sheet.style.label} $label ${sheet.caption}" }) {
                 Column(Modifier.heightIn(min = 46.dp).padding(vertical = 2.dp),
                     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.height(levelHeight).padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
