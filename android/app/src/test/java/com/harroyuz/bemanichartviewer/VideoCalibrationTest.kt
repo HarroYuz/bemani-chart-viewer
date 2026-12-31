@@ -1,12 +1,33 @@
 package com.harroyuz.bemanichartviewer
 
+import com.harroyuz.bemanichartviewer.player.calibrationLayout
 import com.harroyuz.bemanichartviewer.player.calibrationOrigin
 import com.harroyuz.bemanichartviewer.player.musicPosition
 import com.harroyuz.bemanichartviewer.player.chartPosition
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class VideoCalibrationTest {
+    @Test fun compactPortraitReservesActualYoutubeViewportBeforeChart() {
+        for (height in listOf(470f, 540f, 620f, 790f)) {
+            val layout = calibrationLayout(340f, height, online = true)
+            assertTrue(layout.fitsVideo)
+            assertFalse(layout.sideBySide)
+            assertTrue(layout.videoHeightDp >= 202f)
+            assertTrue(layout.videoHeightDp <= 260f)
+        }
+    }
+
+    @Test fun landscapeKeepsVideoBesideChartInsteadOfRejectingIt() {
+        val layout = calibrationLayout(710f, 340f, online = true)
+        assertTrue(layout.fitsVideo)
+        assertTrue(layout.sideBySide)
+        assertTrue(layout.videoHeightDp >= 202f)
+        assertFalse(calibrationLayout(180f, 640f, online = true).fitsVideo)
+    }
+
     @Test fun signedOffsetMatchesPausedChartAndVideoWithExistingTrim() {
         for (delay in listOf(-150, 0, 125)) {
             for ((chart, video) in listOf(3.25 to 9000, 15.125 to 2500, -0.5 to 1000)) {

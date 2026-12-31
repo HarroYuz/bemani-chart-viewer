@@ -44,6 +44,21 @@ private class CalibrationVideoState(initial: Int) {
 private fun stamp(ms: Int) = String.format(Locale.ROOT, "%02d:%02d.%03d",
     ms / 60000, ms / 1000 % 60, kotlin.math.abs(ms % 1000))
 
+
+/** Reserve the player's documented minimum before giving the chart the remaining space. */
+internal data class CalibrationLayout(val sideBySide: Boolean, val videoHeightDp: Float, val fitsVideo: Boolean)
+
+internal fun calibrationLayout(widthDp: Float, heightDp: Float, online: Boolean): CalibrationLayout {
+    val sideBySide = widthDp >= 520f && heightDp < 580f
+    val minVideo = if (online) 202f else 112f
+    val fits = if (online) {
+        if (sideBySide) (widthDp - 8f) * .47f >= minVideo && heightDp >= minVideo + 44f
+        else widthDp >= minVideo && heightDp >= minVideo + 44f
+    } else true
+    val preferred = if (sideBySide) heightDp - 100f else heightDp * .32f
+    return CalibrationLayout(sideBySide, preferred.coerceIn(minVideo, 260f), fits)
+}
+
 /** Independent playheads: the video never advances the chart while the user is calibrating. */
 @Composable
 internal fun VideoCalibrationDialog(
@@ -88,62 +103,89 @@ internal fun VideoCalibrationDialog(
     Dialog(onDismissRequest = transport::closeVideoCalibration, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         // This LocalView belongs to the Dialog window, not the paused main chart.
         ScreenAwakeWhilePlaying(media.playing)
-        Surface(Modifier.fillMaxSize().padding(8.dp), shape = MaterialTheme.shapes.large) {
-            Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("视频校时", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    TextButton(transport::closeVideoCalibration) { Text("取消") }
-                    TextButton(
-                        onClick = { val fixed = anchor; transport.saveVideoCalibration(fixed?.first ?: position, fixed?.second ?: media.ms, audioOffset ?: 0) },
-                        enabled = media.ready && media.settled && !media.playing && media.error == null && audioOffset != null,
-                    ) { Text("保存") }
-                }
-                Text("暂停视频并拖动谱面至同一击打点，锁定后可联动预览。", fontSize = 12.sp)
-                BoxWithConstraints(Modifier.fillMaxWidth().weight(.45f)) {
-                    when (cue) {
-                        is Music.Video -> if (maxWidth >= 200.dp && maxHeight >= 200.dp) {
-                            YouTubeCalibration(cue, media, Modifier.fillMaxSize())
-                        } else {
-                            Text("窗口不足以显示 YouTube 播放器，请旋转手机或在 YouTube 打开。", fontSize = 12.sp)
+        Surface(Modifier.fillMaxSize().padding(4.dp), shape = MaterialTheme.shapes.large) {
+            BoxWithConstraints(Modifier.fillMaxSize().padding(8.dp)) {
+                val layout = calibrationLayout(maxWidth.value, maxHeight.value, cue is Music.Video)
+                val videoPanel: @Composable (Modifier) -> Unit = { modifier ->
+                    Box(modifier, contentAlignment = Alignment.Center) {
+                        when (cue) {
+                            is Music.Video -> if (layout.fitsVideo) {
+                                YouTubeCalibration(cue, media, Modifier.fillMaxSize())
+                            } else {
+                                Text("请扩大应用窗口", fontSize = 12.sp)
+                            }
+                            is Music.Link -> if (audioOffset != null) LocalCalibration(cue, media, Modifier.fillMaxSize())
+                                else Text(if (offsetError) "无法读取音轨，请重新选择视频" else "正在读取音轨…", fontSize = 12.sp)
+                            else -> Unit
                         }
-                        is Music.Link -> if (audioOffset != null) LocalCalibration(cue, media, Modifier.fillMaxSize())
-                            else Text(if (offsetError) "无法读取本地视频音轨时间轴，请重新选择视频。" else "正在读取音轨时间轴…",
-                                fontSize = 12.sp)
-                        else -> Unit
                     }
                 }
-                if (media.error != null) {
-                    Text(media.error.orEmpty(), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                val videoControls: @Composable () -> Unit = {
+                    if (media.error != null) {
+                        Text(media.error.orEmpty(), color = MaterialTheme.colorScheme.error, fontSize = 12.sp, maxLines = 2)
+                    }
+                    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stamp(media.ms), Modifier.weight(1f), fontSize = 12.sp, maxLines = 1)
+                        TextButton({ media.seek((media.ms - 50).coerceAtLeast(0)) },
+                            enabled = media.ready && media.settled && !media.playing, modifier = Modifier.width(42.dp),
+                            contentPadding = PaddingValues(0.dp)) { Text("−50", fontSize = 12.sp) }
+                        TextButton({ media.toggle() }, enabled = media.ready, modifier = Modifier.width(42.dp),
+                            contentPadding = PaddingValues(0.dp)) { Text(if (media.playing) "暂停" else "播放", fontSize = 12.sp) }
+                        TextButton({ media.seek((media.ms + 50).coerceAtMost(media.duration)) },
+                            enabled = media.ready && media.settled && !media.playing && media.duration > 0, modifier = Modifier.width(42.dp),
+                            contentPadding = PaddingValues(0.dp)) { Text("+50", fontSize = 12.sp) }
+                        if (cue is Music.Video) TextButton({ openPage(context, VideoLinks.watch(cue)) },
+                            modifier = Modifier.width(42.dp), contentPadding = PaddingValues(0.dp)) { Text("原站", fontSize = 12.sp) }
+                    }
+                    if (cue is Music.Link) Slider(
+                        value = media.ms.toFloat().coerceIn(0f, media.duration.coerceAtLeast(1).toFloat()),
+                        onValueChange = { media.seek(it.toInt()) }, enabled = media.ready && !media.playing,
+                        valueRange = 0f..media.duration.coerceAtLeast(1).toFloat(), modifier = Modifier.height(32.dp)
+                    )
                 }
-                if (cue is Music.Video) TextButton({ openPage(context, VideoLinks.watch(cue)) },
-                    contentPadding = PaddingValues(0.dp), modifier = Modifier.height(34.dp)) { Text("在 YouTube 打开", fontSize = 12.sp) }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("视频 ${stamp(media.ms)}", Modifier.weight(1f), fontSize = 12.sp)
-                    TextButton({ media.seek((media.ms - 50).coerceAtLeast(0)) },
-                        enabled = media.ready && media.settled && !media.playing) { Text("−50ms", fontSize = 12.sp) }
-                    TextButton({ media.toggle() }, enabled = media.ready) { Text(if (media.playing) "暂停" else "播放") }
-                    TextButton({ media.seek((media.ms + 50).coerceAtMost(media.duration)) },
-                        enabled = media.ready && media.settled && !media.playing && media.duration > 0) { Text("+50ms", fontSize = 12.sp) }
-                }
-                if (cue is Music.Link) Slider(
-                    value = media.ms.toFloat().coerceIn(0f, media.duration.coerceAtLeast(1).toFloat()),
-                    onValueChange = { media.seek(it.toInt()) }, enabled = media.ready && !media.playing,
-                    valueRange = 0f..media.duration.coerceAtLeast(1).toFloat(),
-                )
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("谱面 ${"%.3f".format(Locale.ROOT, position)} 秒", Modifier.weight(1f), fontSize = 12.sp)
-                    TextButton({
-                        anchor = if (anchor == null) position to media.ms else null
-                    }, enabled = media.ready && media.settled && !media.playing) {
-                        Text(if (anchor == null) "锁定联动" else "解除联动")
+                val chartPanel: @Composable (Modifier) -> Unit = { modifier ->
+                    Column(modifier) {
+                        Row(Modifier.fillMaxWidth().height(38.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("谱面 ${"%.3f".format(Locale.ROOT, position)} 秒", Modifier.weight(1f), fontSize = 12.sp, maxLines = 1)
+                            TextButton({
+                                anchor = if (anchor == null) position to media.ms else null
+                            }, enabled = media.ready && media.settled && !media.playing,
+                                contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                Text(if (anchor == null) "锁定联动" else "解除联动", fontSize = 12.sp)
+                            }
+                        }
+                        chart(position, { if (anchor == null && !media.playing) position = it.coerceIn(transport.start, transport.duration) },
+                            Modifier.fillMaxWidth().weight(1f))
+                        Slider(value = position.toFloat().coerceIn(transport.start.toFloat(), transport.duration.toFloat()),
+                            onValueChange = { position = it.toDouble() }, enabled = anchor == null && !media.playing,
+                            valueRange = transport.start.toFloat()..transport.duration.toFloat().coerceAtLeast(transport.start.toFloat() + .001f),
+                            modifier = Modifier.height(28.dp))
                     }
                 }
-                chart(position, { if (anchor == null && !media.playing) position = it.coerceIn(transport.start, transport.duration) },
-                    Modifier.fillMaxWidth().weight(.55f))
-                Slider(value = position.toFloat().coerceIn(transport.start.toFloat(), transport.duration.toFloat()),
-                    onValueChange = { position = it.toDouble() }, enabled = anchor == null && !media.playing,
-                    valueRange = transport.start.toFloat()..transport.duration.toFloat().coerceAtLeast(transport.start.toFloat() + .001f))
-                Text("校时只影响当前音源；YouTube 不生成后台音频。", fontSize = 11.sp)
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("视频校时", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        TextButton(transport::closeVideoCalibration, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("取消") }
+                        TextButton(
+                            onClick = { val fixed = anchor; transport.saveVideoCalibration(fixed?.first ?: position, fixed?.second ?: media.ms, audioOffset ?: 0) },
+                            enabled = media.ready && media.settled && !media.playing && media.error == null && audioOffset != null,
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) { Text("保存") }
+                    }
+                    if (layout.sideBySide) {
+                        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(.47f).fillMaxHeight()) {
+                                videoPanel(Modifier.fillMaxWidth().height(layout.videoHeightDp.dp))
+                                videoControls()
+                            }
+                            chartPanel(Modifier.weight(.53f).fillMaxHeight())
+                        }
+                    } else {
+                        videoPanel(Modifier.fillMaxWidth().height(layout.videoHeightDp.dp))
+                        videoControls()
+                        chartPanel(Modifier.fillMaxWidth().weight(1f))
+                    }
+                }
             }
         }
     }

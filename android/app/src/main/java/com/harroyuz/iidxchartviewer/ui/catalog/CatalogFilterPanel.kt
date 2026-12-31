@@ -106,12 +106,13 @@ internal fun CatalogFilterPanel(
     ) {
         FilterChoiceRow("关键字搜索范围：", listOf("曲名", "曲师", "曲风"), searchFields::contains, onSearchFieldToggle)
         FilterChoiceRow("曲目类型：", catalogSongTypes, types::contains, onTypeToggle) { it.filterLabel() }
-        if (onMusicChange != null) {
-            FilterChoiceRow("音乐：", MusicFilter.entries, { musicFilter == it }, onMusicChange) {
-                if (it == MusicFilter.AVAILABLE) "有音源" else it.label
-            }
-        }
         FilterChoiceRow("收藏状态：", listOf(true, false), favoriteFilter::matches, onFavoriteToggle) { if (it) "已收藏" else "未收藏" }
+        // Five music choices no longer compete for space beside a fixed-width label.
+        // The full-width heading also keeps the chosen filter's name readable when collapsed.
+        if (onMusicChange != null) {
+            FilterExpansionButton("音乐", musicFilter.label, expanded && section == "music",
+                { toggleSection("music") }, Modifier.fillMaxWidth())
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterExpansionButton(
                 "等级", if (levels.isEmpty()) "全部" else levels.sorted().joinToString("/"),
@@ -156,7 +157,8 @@ internal fun CatalogFilterPanel(
                     }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("可多选，未选时不限", color = Muted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                    Text(if (section == "music") "单选，全部时不限" else "可多选，未选时不限",
+                        color = Muted, fontSize = 10.sp, modifier = Modifier.weight(1f))
                     FilterResetButton("重置") {
                         when (section) {
                             "level" -> onClearLevels()
@@ -164,10 +166,14 @@ internal fun CatalogFilterPanel(
                             "clear" -> onResultsChange(results.copy(lamps = emptyList()))
                             "grade" -> onResultsChange(results.copy(grades = emptyList()))
                             "table" -> onResultsChange(results.copy(table = null, groups = emptyList()))
+                            "music" -> onMusicChange?.invoke(MusicFilter.ALL)
                         }
                     }
                 }
-                if (section == "level") {
+                if (section == "music" && onMusicChange != null) {
+                    FilterGrid(MusicFilter.entries, CATALOG_MUSIC_FILTER_COLUMNS, { it == musicFilter },
+                        onMusicChange, Modifier.heightIn(max = maxHeight)) { it.label }
+                } else if (section == "level") {
                     FilterGrid((1..12).toList(), 4, levels::contains, onLevelToggle, Modifier.heightIn(max = maxHeight)) { it.toString() }
                 } else if (section == "version") {
                     FilterGrid(versionOptions, 2, { it.value in versions }, { onVersionToggle(it.value) }, Modifier.heightIn(max = maxHeight)) { it.label }
@@ -187,6 +193,9 @@ internal fun CatalogFilterPanel(
         }
     }
 }
+
+// Two columns leave room for the complete labels on compact screens.
+internal const val CATALOG_MUSIC_FILTER_COLUMNS = 2
 
 private fun countSummary(count: Int) = if (count == 0) "全部" else "$count 项"
 
