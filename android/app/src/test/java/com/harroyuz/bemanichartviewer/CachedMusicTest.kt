@@ -6,6 +6,9 @@ import com.harroyuz.bemanichartviewer.player.cachedChoices
 import com.harroyuz.bemanichartviewer.player.cachedMusic
 import com.harroyuz.bemanichartviewer.player.customAudioLink
 import com.harroyuz.bemanichartviewer.player.backingInstrument
+import com.harroyuz.bemanichartviewer.player.backingKeys
+import com.harroyuz.bemanichartviewer.player.bandAudioCue
+import com.harroyuz.bemanichartviewer.data.preferenceKey
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -64,5 +67,28 @@ class CachedMusicTest {
         val noCurrentStem = customAudioLink(backing.url, true, 750, listOf(ensemble))
         assertFalse(noCurrentStem.backing)
         assertEquals(750, noCurrentStem.adjustmentMs)
+    }
+
+    @Test fun independentlyChooseOneOrThreeStemsAndAccompaniment() {
+        val options = listOf(ensemble.copy(focus = Style.DRUM), drums)
+        val selectedOne = bandAudioCue(options, false, backing.url, -250) as Music.Link
+        val selectedThree = bandAudioCue(options, true, backing.url, -250) as Music.Link
+        assertEquals(drums, selectedOne.backingKeys())
+        assertEquals(options.first(), selectedThree.backingKeys())
+        assertEquals(-250, selectedThree.adjustmentMs)
+        assertEquals("band-backing", selectedThree.preferenceKey)
+        assertEquals("link", backing.preferenceKey)
+        assertEquals(drums, bandAudioCue(options, false, null, -250))
+        assertEquals(options.first(), bandAudioCue(options, true, null, -250))
+        assertFalse(cachedMusic(selectedThree, { true }, { it == drums }))
+        assertTrue(cachedMusic(selectedThree, { true }, { it == options.first() }))
+        assertFalse(cachedMusic(selectedOne, { false }, { true }))
+        assertEquals(selectedOne.copy(backing = false), cachedChoices(selectedOne, null, options) {
+            cachedMusic(it, { true }, { false })
+        }.first())
+        val bass = drums.copy(style = Style.BASS)
+        val bassCue = bandAudioCue(listOf(ensemble.copy(focus = Style.BASS), bass),
+            false, backing.url, -250) as Music.Link
+        assertEquals(bass, bassCue.backingKeys())
     }
 }

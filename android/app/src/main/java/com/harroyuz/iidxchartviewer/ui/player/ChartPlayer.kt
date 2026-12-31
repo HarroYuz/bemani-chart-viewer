@@ -1,7 +1,7 @@
 package com.harroyuz.iidxchartviewer.ui.player
 
 import androidx.activity.compose.BackHandler
-import com.harroyuz.bemanichartviewer.player.MusicButton
+import com.harroyuz.bemanichartviewer.player.PlayerHeaderStats
 import com.harroyuz.bemanichartviewer.player.MusicStatus
 import com.harroyuz.bemanichartviewer.player.VideoCalibrationDialog
 import com.harroyuz.bemanichartviewer.player.rememberTransport
@@ -48,16 +48,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.harroyuz.iidxchartviewer.domain.model.TextageChartData
 import com.harroyuz.iidxchartviewer.domain.player.PlayerSettings
-import com.harroyuz.iidxchartviewer.ui.theme.Ink
 import com.harroyuz.iidxchartviewer.ui.theme.Muted
 import com.harroyuz.iidxchartviewer.ui.theme.NormalBlue
 import com.harroyuz.iidxchartviewer.ui.theme.Orange
@@ -84,20 +80,13 @@ private fun PlayerLiveStats(
     data: TextageChartData,
     currentBeatState: State<Float>,
     totalMeasures: Int,
+    modifier: Modifier = Modifier,
 ) {
     val currentBeat = currentBeatState.value
     val currentMeasure = data.measureAt(currentBeat).coerceIn(1, totalMeasures)
     val passedNotes = data.passedNoteCount(currentBeat)
     val totalNotes = data.chart.notes.takeIf { it > 0 } ?: data.totalNoteCount()
-    Text(
-        buildAnnotatedString {
-            withStyle(SpanStyle(color = Muted)) { append("NOTE ") }
-            withStyle(SpanStyle(color = NormalBlue)) { append("$passedNotes/$totalNotes") }
-            withStyle(SpanStyle(color = Muted)) { append(" · MEASURE ") }
-            withStyle(SpanStyle(color = NormalBlue)) { append("$currentMeasure/$totalMeasures") }
-        },
-        fontSize = 10.sp,
-    )
+    PlayerHeaderStats(passedNotes, totalNotes, currentMeasure, totalMeasures, modifier = modifier)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -233,13 +222,7 @@ internal fun ChartPlayer(
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
             Column(Modifier.onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("谱面播放器", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        PlayerLiveStats(data, currentBeatState, totalMeasures)
-                    }
-                    if (!configExpanded) {
-                        MusicButton(t)
-                    }
+                    PlayerLiveStats(data, currentBeatState, totalMeasures, Modifier.weight(1f))
                     TextButton(
                         onClick = {
                             val currentBeat = currentBeatState.value
@@ -273,7 +256,7 @@ internal fun ChartPlayer(
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                     ) { Text("›|", color = Purple, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
                 }
-                if (!configExpanded) MusicStatus(t)
+                MusicStatus(t, onExitPreview = { onConfigExpandedChange(false) })
                 PlayerTimeline(
                     data = data,
                     currentBeatState = currentBeatState,

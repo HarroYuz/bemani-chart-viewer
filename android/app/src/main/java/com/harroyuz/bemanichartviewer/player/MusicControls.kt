@@ -2,7 +2,6 @@ package com.harroyuz.bemanichartviewer.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -21,92 +20,92 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.harroyuz.bemanichartviewer.data.AudioFiles
 import com.harroyuz.bemanichartviewer.data.Music
-import com.harroyuz.bemanichartviewer.data.badge
 import com.harroyuz.ddrchartviewer.ui.AutoScrollingText
 import com.harroyuz.iidxchartviewer.ui.theme.Muted
 import com.harroyuz.iidxchartviewer.ui.theme.Orange
 
+internal val MusicControlRowHeight = 40.dp
+
+/** A permanent row, even if no source is selected, while loading, or in silent preview. */
 @Composable
-internal fun MusicButton(t: Transport, delay: Int = t.trim) {
+internal fun MusicStatus(t: Transport, delay: Int = t.trim, onExitPreview: () -> Unit = {}) {
     val cue = t.music
     val color = MaterialTheme.colorScheme.primary
-    val text = when {
-        cue is Music.Video -> "校时"
-        t.enabled && !t.ready -> "取消"
-        t.enabled -> "已开"
-        t.failed -> "重试"
-        cue == null -> "添加"
-        else -> cue.badge
-    }
-    Box(Modifier.width(52.dp).height(40.dp).clip(MaterialTheme.shapes.medium)
-        .background(color.copy(alpha = if (t.enabled) .12f else 0f))
-        .semantics {
-            contentDescription = when {
-                cue == null -> "添加音源"
-                cue is Music.Video -> "打开视频校时"
-                else -> (if (t.enabled) "关闭音乐" else "开启音乐") + " · " + cue.label
-            }
-        }
-        .combinedClickable(onLongClickLabel = "选择音源", onLongClick = t::sourceDialog,
-            onClick = {
-                when (cue) {
-                    null -> t.sourceDialog()
-                    is Music.Video -> t.openVideoCalibration()
-                    else -> t.toggleMusic(delay)
-                }
-            }),
-        contentAlignment = Alignment.Center) {
-        Text("♫ $text", Modifier.fitLabel(), color = if (cue == null) Muted else color, fontSize = 12.sp, maxLines = 1,
-            fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-internal fun MusicStatus(t: Transport, delay: Int = t.trim) {
-    val cue = t.music ?: return
     val canVideoCalibrate = t.videoCalibrationAvailable
-    if (!t.enabled && !t.failed && !canVideoCalibrate) return
-    Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
-        val source = when (cue) {
-            is Music.Ensemble -> "整曲三轨"
-            is Music.CommunityTrack -> "社区 #${cue.number}"
-            else -> cue.label
+    fun act(block: () -> Unit) {
+        if (t.previewing) {
+            // Source/timing actions leave silent preview first, so the prior chart position
+            // is restored and audio never starts under the settings panel.
+            onExitPreview()
+            t.preview(false)
         }
-        val detail = when {
-            cue is Music.Video -> "YouTube · 校时"
-            t.failed && cue is Music.Link && cue.backing &&
-                cue.backingInstrument()?.let { AudioFiles.keys?.available(it) } != true -> "当前乐器分轨未缓存 · 可选仅 BGM"
-            t.failed -> "音源不可用"
-            !t.enabled -> source
-            !t.ready -> when (t.percent) {
-                100 -> "校时中…"
-                in 1..99 -> "$source ${t.percent}%"
-                else -> "$source · 加载中"
+        block()
+    }
+    val source = when (cue) {
+        null -> "选择音源"
+        is Music.CommunityTrack -> "社区 #${cue.number}"
+        else -> cue.label
+    }
+    val status = when {
+        cue == null -> ""
+        cue is Music.Video -> " · 视频校时"
+        t.previewing -> " · 静音预览"
+        t.failed && cue is Music.Link && cue.backing &&
+            cue.backingKeys()?.let { AudioFiles.keys?.available(it) } != true -> " · 分轨未缓存"
+        t.failed -> " · 音源不可用"
+        !t.enabled -> " · 已关闭"
+        !t.ready -> when (t.percent) {
+            100 -> " · 校时中"
+            in 1..99 -> " · ${t.percent}%"
+            else -> " · 加载中"
+        }
+        cue is Music.Excerpt -> " · ${cue.lengthMs / 1000}秒"
+        cue is Music.Ensemble || cue is Music.Instrument -> " · 无伴奏"
+        cue is Music.Link && cue.bandAccompaniment && !cue.backing -> " · 分轨不可用"
+        t.confident -> " · 已对齐"
+        else -> " · 待微调"
+    }
+    Row(Modifier.fillMaxWidth().height(MusicControlRowHeight), verticalAlignment = Alignment.CenterVertically) {
+        // The selected source is itself the chooser entry, with an affordance and one
+        // scrolling text line; no duplicate '换源' control takes up space on the right.
+        Row(Modifier.weight(1f).fillMaxHeight().clip(MaterialTheme.shapes.small)
+            .clickable { act(t::sourceDialog) }
+            .padding(end = 4.dp)
+            .semantics { contentDescription = "选择音源：$source$status" },
+            verticalAlignment = Alignment.CenterVertically) {
+            AutoScrollingText("$source$status", Modifier.weight(1f),
+                color = if (t.failed || t.ready && !t.confident) Orange else color, fontSize = 11.sp)
+            Text("⌄", color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+
+        if (cue !is Music.Video) {
+            val label = when {
+                cue == null -> "♫ 未选"
+                t.enabled && !t.ready -> "♫ 取消"
+                t.enabled -> "♫ 关闭"
+                t.failed -> "♫ 重试"
+                else -> "♫ 开启"
             }
-            cue is Music.Excerpt -> "试听 ${cue.lengthMs / 1000} 秒"
-            cue is Music.Ensemble || cue is Music.Instrument -> "$source · 无伴奏"
-            cue is Music.Link && cue.backing -> cue.label
-            cue is Music.Link && t.link?.backing == true && cue.url == t.link?.url &&
-                cue.chartScope == null -> "仅 BGM · 当前乐器分轨不可用"
-            cue is Music.Link && cue.chartScope != null -> "本谱面自选"
-            else -> "${cue.badge} · ${if (t.confident) "已对齐" else "微调"}"
-        }
-        AutoScrollingText(detail, Modifier.weight(1f), color = if (t.failed || t.ready && !t.confident) Orange else Muted, fontSize = 11.sp)
-        if (t.ready && cue !is Music.Video) {
-            if (!canVideoCalibrate) TextButton({ t.adjust(t.trim - 25) }, Modifier.width(34.dp).semantics { contentDescription = "音乐提前 25 毫秒" },
-                contentPadding = PaddingValues(0.dp)) { Text("−", fontSize = 18.sp) }
-            TextButton({ t.pause(); t.showTiming = true }, Modifier.semantics { contentDescription = "调整本曲偏移" },
-                contentPadding = PaddingValues(0.dp)) {
-                Text("${t.trim} ms", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            Box(Modifier.width(54.dp).fillMaxHeight().clip(MaterialTheme.shapes.small)
+                .background(color.copy(alpha = if (t.enabled) .12f else 0f))
+                .clickable(enabled = cue != null) { act { t.toggleMusic(delay) } }
+                .semantics { contentDescription = if (t.enabled) "关闭音乐" else "开启音乐" },
+                contentAlignment = Alignment.Center) {
+                Text(label, Modifier.fitLabel(), color = if (cue == null) Muted else color,
+                    fontSize = 12.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
             }
-            if (!canVideoCalibrate) TextButton({ t.adjust(t.trim + 25) }, Modifier.width(34.dp).semantics { contentDescription = "音乐延后 25 毫秒" },
-                contentPadding = PaddingValues(0.dp)) { Text("+", fontSize = 18.sp) }
+            TextButton(
+                { act { t.pause(); t.showTiming = true } },
+                modifier = Modifier.width(60.dp).semantics { contentDescription = "调整本曲偏移" },
+                enabled = cue != null && t.ready, contentPadding = PaddingValues(0.dp),
+            ) {
+                Text("${t.trim} ms", Modifier.fitLabel(), fontSize = 12.sp, maxLines = 1, softWrap = false)
+            }
         }
-        if (canVideoCalibrate) TextButton(t::openVideoCalibration, Modifier.width(68.dp),
-            contentPadding = PaddingValues(0.dp)) { Text("视频校时", fontSize = 12.sp) }
-        TextButton(t::sourceDialog, Modifier.width(48.dp), contentPadding = PaddingValues(0.dp)) {
-            Text("换源", fontSize = 12.sp)
-        }
+        if (canVideoCalibrate) TextButton(
+            { act(t::openVideoCalibration) }, Modifier.width(68.dp),
+            contentPadding = PaddingValues(0.dp),
+        ) { Text("视频校时", Modifier.fitLabel(), fontSize = 12.sp, maxLines = 1, softWrap = false) }
     }
 }
 
@@ -126,9 +125,9 @@ internal fun MusicTiming(t: Transport, title: String, modeDelay: Int) {
                 color = Muted, fontSize = 13.sp)
             Milliseconds(value, { value = it }, "本曲微调")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf(-100, -10, 10, 100).forEach { step ->
+                listOf(-100, -25, -10, 10, 25, 100).forEach { step ->
                     TextButton({ value = ((ms ?: 0) + step).coerceIn(-10000, 10000).toString() },
-                        contentPadding = PaddingValues(0.dp)) { Text(if (step > 0) "+$step" else step.toString()) }
+                        modifier = Modifier.width(40.dp), contentPadding = PaddingValues(0.dp)) { Text(if (step > 0) "+$step" else step.toString()) }
                 }
             }
             if (ms != null) Text("生效起点  ${t.originMs + modeDelay + ms} ms", fontWeight = FontWeight.Medium)

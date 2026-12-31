@@ -12,7 +12,26 @@ internal fun customAudioLink(url: String, backing: Boolean, adjustment: Int, cho
 }
 
 internal fun Music.Link.backingInstrument(): Music.Instrument? =
-    if (backing && band != null && instrument != null) Music.Instrument(band, instrument, startMs) else null
+    if (backing && !ensembleBacking && band != null && instrument != null) Music.Instrument(band, instrument, startMs) else null
+
+internal fun Music.Link.backingKeys(): Music? = if (backing && ensembleBacking && band != null)
+    Music.Ensemble(band, startMs, focus) else backingInstrument()
+
+internal fun bandAudioCue(choices: List<Music>, ensemble: Boolean, accompaniment: String?, adjustment: Int): Music? {
+    val stem = if (ensemble) choices.filterIsInstance<Music.Ensemble>().firstOrNull()
+        else choices.filterIsInstance<Music.Instrument>().firstOrNull()
+    if (stem == null || accompaniment == null) return stem
+    val id = when (stem) {
+        is Music.Ensemble -> stem.id
+        is Music.Instrument -> stem.id
+        else -> return null
+    }
+    return Music.Link(accompaniment, true, stem.startMs, id,
+        instrument = (stem as? Music.Instrument)?.style,
+        adjustmentMs = adjustment.coerceIn(-10000, 10000),
+        focus = (stem as? Music.Ensemble)?.focus,
+        bandAccompaniment = true, ensembleBacking = ensemble)
+}
 
 /** Check the current instrument only. A cached BGM alone cannot play the combination. */
 internal fun cachedMusic(
@@ -22,7 +41,7 @@ internal fun cachedMusic(
 ): Boolean = when (cue) {
     is Music.Video -> false
     is Music.Ensemble, is Music.Instrument -> hasKeys(cue)
-    is Music.Link -> hasAudio(cue) && (!cue.backing || cue.backingInstrument()?.let(hasKeys) == true)
+    is Music.Link -> hasAudio(cue) && (!cue.backing || cue.backingKeys()?.let(hasKeys) == true)
     else -> hasAudio(cue)
 }
 
@@ -56,12 +75,16 @@ internal fun cachedChoices(
 ): List<Music> {
     // A missing current stem must not silence an otherwise cached user-selected BGM.
     val fallback = custom?.takeIf { it.backing }?.copy(backing = false)
-    return (listOfNotNull(preferred, custom, fallback) + choices)
+    val selectedBand = (preferred as? Music.Link)?.takeIf { it.bandAccompaniment && it.backing }
+    val bandStem = selectedBand?.backingKeys()
+    val bandOnly = selectedBand?.copy(backing = false)
+    return (listOfNotNull(preferred, bandStem, bandOnly, custom, fallback) + choices)
         .distinct().filter { it !is Music.Video && available(it) }
         .sortedBy {
             when {
                 it == preferred -> 0
                 it == fallback && preferred == custom -> 0
+                it == bandStem || it == bandOnly -> 0
                 it is Music.Ensemble -> 2
                 it is Music.Instrument -> 3
                 it is Music.Excerpt -> 4

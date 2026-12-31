@@ -128,8 +128,8 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
     LaunchedEffect(transport, expanded) { transport.preview(expanded); onSettingsExpandedChange(expanded) }
     Box(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned { rootPosition = it.positionInRoot() }) {
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-            Controls(transport, score, noteIndex, options.delay + transport.trim, mode == Style.VOLTEX, expanded)
-            if (!expanded) MusicStatus(transport, delay = options.delay + transport.trim)
+            Controls(transport, score, noteIndex, mode == Style.VOLTEX)
+            MusicStatus(transport, delay = options.delay + transport.trim, onExitPreview = { setExpanded(false) })
             SharedPlayerTimeline(transport.position, transport.start, score.duration,
                 score.clock.bpmAt(transport.position), transport::seek)
             Spacer(Modifier.height(8.dp))
@@ -193,14 +193,12 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
 }
 
 @Composable
-private fun Controls(t: Transport, score: Sequence, index: PlayerNoteIndex, delay: Int,
-                     lasers: Boolean, preview: Boolean) {
+private fun Controls(t: Transport, score: Sequence, index: PlayerNoteIndex, lasers: Boolean) {
     val position = t.position
     val beat = score.clock.beatAt(position)
     val bar = score.barAt(beat)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         SharedPlayerStats(index, position, bar + 1, score.bars.size, lasers, Modifier.weight(1f))
-        if (!preview) MusicButton(t, delay)
         SharedPlayerKey("|‹", "上一小节") {
             val indexBar = if (beat <= score.bars[bar] + .001) (bar - 1).coerceAtLeast(0) else bar
             t.seek(score.clock.timeAt(score.bars[indexBar]))

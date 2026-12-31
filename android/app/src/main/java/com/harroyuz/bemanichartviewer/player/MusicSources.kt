@@ -46,14 +46,15 @@ private fun SourceRow(t: Transport, source: Music) {
         is Music.Excerpt -> "官网试听"
         is Music.Link -> when {
             source.chartScope != null -> "本谱面绑定 · 仅缓存音频"
-            source.backing -> "独立 BGM + 当前乐器（整曲分轨）"
+            source.backing -> "独立伴奏 · ${if (source.ensembleBacking) "整曲三轨" else "当前乐器"}"
             source.url.startsWith("content:") -> "本地文件 · 仅缓存音频"
             else -> "HTTPS 音频"
         }
     }
     val activeLink = t.music as? Music.Link
     val selected = t.music == source || (source is Music.Link && activeLink != null && t.localOnly &&
-        source.url == activeLink.url && source.chartScope == activeLink.chartScope)
+        source.url == activeLink.url && source.chartScope == activeLink.chartScope &&
+        source.bandAccompaniment == activeLink.bandAccompaniment)
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
         .background(if (selected) colors.primary.copy(alpha = .08f) else colors.surface)
@@ -93,28 +94,120 @@ private fun SourceRow(t: Transport, source: Music) {
 }
 
 @Composable
+private fun BandSources(t: Transport) {
+    val current = t.choices.filterIsInstance<Music.Instrument>().firstOrNull() ?: return
+    val ensemble = t.choices.filterIsInstance<Music.Ensemble>().firstOrNull()
+    var useEnsemble by remember(t) { mutableStateOf(t.bandEnsemble && ensemble != null) }
+    var addBacking by remember(t) { mutableStateOf(t.bandAccompaniment) }
+    var backingUrl by remember(t) { mutableStateOf(t.bandUrl.orEmpty()) }
+    var document by remember(t) {
+        mutableStateOf(t.bandUrl?.takeIf { it.startsWith("content://") }?.let(Uri::parse))
+    }
+    var checked by remember(t) { mutableStateOf(t.bandAccompaniment && t.bandUrl != null) }
+    var offset by remember(t) { mutableStateOf(t.bandOffset.toString()) }
+    val context = LocalContext.current
+    val options = remember(t, t.link, t.bandUrl, t.bandHistory) {
+        (t.choices.filterIsInstance<Music.CommunityTrack>().map { it.url to "社区音源 #${it.number}" } +
+            listOfNotNull(t.link?.url?.let { it to "已保存的自选音频" },
+                t.bandUrl?.takeUnless { it.startsWith("content://") }?.let { it to "已保存的伴奏" }) +
+            t.bandHistory.sorted().map { it to "已导入伴奏" })
+            .distinctBy { it.first }
+    }
+    val titles by produceState(emptyMap<String, String>(), options) {
+        value = withContext(Dispatchers.IO) {
+            options.filter { it.first.startsWith("content://") }.mapNotNull { (url, _) ->
+                runCatching { context.contentResolver.query(Uri.parse(url), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull()?.let { url to it }
+            }.toMap()
+        }
+    }
+    val available by produceState(emptySet<String>(), options, t.ready) {
+        value = withContext(Dispatchers.IO) {
+            options.mapNotNull { (url, _) ->
+                url.takeIf { it.startsWith("content://") || AudioFiles.bgm.has(it) ||
+                    AudioFiles.buffered(Music.Link(it, false)) }
+            }.toSet()
+        }
+    }
+    val stem = if (useEnsemble) ensemble else current
+    val keysAvailable by produceState(false, stem, t.ready) {
+        value = withContext(Dispatchers.IO) { stem?.let { AudioFiles.keys?.available(it) } == true }
+    }
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri?.scheme == "content") {
+            document = uri
+            backingUrl = uri.toString()
+            checked = false
+        }
+    }
+    Text("乐器分轨", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+    Row(Modifier.fillMaxWidth().clickable { if (useEnsemble) checked = false; useEnsemble = false }, verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(!useEnsemble, onClick = null)
+        Spacer(Modifier.width(8.dp))
+        Text("仅${current.style.label}", fontSize = 13.sp)
+    }
+    Row(Modifier.fillMaxWidth().clickable(enabled = ensemble != null) { if (!useEnsemble) checked = false; useEnsemble = true },
+        verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(useEnsemble, onClick = null, enabled = ensemble != null)
+        Spacer(Modifier.width(8.dp))
+        Text("鼓、吉他、贝斯三轨", fontSize = 13.sp)
+    }
+    if (!keysAvailable) SourceNote("选定分轨未缓存，暂不可叠加。")
+    HorizontalDivider()
+    Row(Modifier.fillMaxWidth().clickable { addBacking = !addBacking }, verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(addBacking, onCheckedChange = null)
+        Spacer(Modifier.width(8.dp))
+        Text("添加伴奏", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+    if (addBacking) {
+        for ((url, name) in options) {
+            Row(Modifier.fillMaxWidth().clickable(enabled = url in available) {
+                if (backingUrl != url) checked = false
+                backingUrl = url
+                document = url.takeIf { it.startsWith("content://") }?.let(Uri::parse)
+            }, verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(backingUrl == url, onClick = null, enabled = url in available)
+                Spacer(Modifier.width(8.dp))
+                Text((titles[url] ?: name) + if (url in available) "" else " · 未缓存", fontSize = 13.sp)
+            }
+        }
+        OutlinedButton({ chooser.launch(arrayOf("audio/*", "video/*")) }, Modifier.fillMaxWidth()) {
+            Text(if (document == null) "选择本地伴奏" else "更换本地伴奏", fontSize = 13.sp)
+        }
+        if (document != null) SourceNote("已选择本地文件")
+        Row(Modifier.fillMaxWidth().clickable { checked = !checked }, verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked, onCheckedChange = null)
+            Spacer(Modifier.width(8.dp))
+            Text("确认是独立伴奏，不含鼓、吉他、贝斯分轨", fontSize = 12.sp)
+        }
+        Milliseconds(offset, { offset = it }, "伴奏相对偏移")
+    }
+    val validBacking = backingUrl.isNotBlank() && (document != null || backingUrl in available) && checked
+    Button(onClick = { t.saveBandMix(useEnsemble, addBacking, backingUrl.takeIf { it.isNotBlank() },
+        offset.toIntOrNull() ?: 0, document) }, enabled = keysAvailable &&
+        (!addBacking || validBacking && offset.toIntOrNull()?.let { it in -10000..10000 } == true),
+        modifier = Modifier.fillMaxWidth()) { Text("应用分轨设置") }
+    HorizontalDivider()
+    Text("独立音源（不叠加）", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+}
+
+@Composable
 internal fun MusicSources(t: Transport) {
     val context = LocalContext.current
     val link = t.link
     val videos = (listOfNotNull(t.recording) + t.choices.filterIsInstance<Music.Video>()).distinctBy { it.id }
     val audio = listOfNotNull(t.chartLink) + t.choices.filterNot { it is Music.Video } + listOfNotNull(link)
-    val currentInstrument = t.choices.filterIsInstance<Music.Instrument>().firstOrNull()
-    val hasKeys = currentInstrument != null
-    val stemCached by produceState(false, currentInstrument, t.ready) {
-        value = withContext(Dispatchers.IO) {
-            currentInstrument?.let { AudioFiles.keys?.available(it) } == true
-        }
-    }
+    val hasKeys = t.choices.any { it is Music.Instrument }
     var tab by remember(t) { mutableIntStateOf(when {
         t.music is Music.Video -> 1
-        t.music is Music.Link && t.failed && (t.music as Music.Link).chartScope == null ||
+        t.music is Music.Link && t.failed && (t.music as Music.Link).chartScope == null &&
+            !(t.music as Music.Link).bandAccompaniment ||
             audio.isEmpty() && t.chartScope == null -> 2
         else -> 0
     }) }
     var video by remember(t) { mutableStateOf(t.recording?.let(VideoLinks::watch).orEmpty()) }
     var document by remember(t) { mutableStateOf(link?.url?.takeIf { it.startsWith("content:") }?.let(Uri::parse)) }
     var url by remember(t) { mutableStateOf(link?.url?.takeIf { document == null }.orEmpty()) }
-    var backing by remember(t) { mutableStateOf(link?.backing ?: false) }
     var offset by remember(t) { mutableStateOf((link?.adjustmentMs ?: 0).toString()) }
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri?.scheme == "content") {
@@ -138,17 +231,8 @@ internal fun MusicSources(t: Transport) {
         }
     }
     val parsedClip = VideoLinks.parse(if (tab == 1) video else url)
-    val bgmCached by produceState(false, selected, url) {
-        value = selected != null || withContext(Dispatchers.IO) {
-            musicUrl(url)?.let { key ->
-                AudioFiles.bgm.has(key) || AudioFiles.buffered(Music.Link(key, false))
-            } == true
-        }
-    }
-    val canCombine = stemCached && bgmCached
     val validAudio = (selected != null || musicUrl(url) != null) &&
-        offset.toIntOrNull()?.let { it in -10000..10000 } == true &&
-        (!backing || !hasKeys || canCombine)
+        offset.toIntOrNull()?.let { it in -10000..10000 } == true
     val color = MaterialTheme.colorScheme.primary
     fun close() { t.showSources = false }
     AlertDialog(onDismissRequest = ::close, title = {
@@ -181,8 +265,10 @@ internal fun MusicSources(t: Transport) {
                             }
                             if (t.chartLink != null) TextButton(t::removeChartLink) { Text("移除本谱面绑定") }
                         }
+                        if (hasKeys) BandSources(t)
                         if (audio.isEmpty()) SourceNote("暂无音源，可导入本地文件。")
-                        audio.forEach { SourceRow(t, it) }
+                        audio.filterNot { hasKeys && (it is Music.Instrument || it is Music.Ensemble) }
+                            .forEach { SourceRow(t, it) }
                         if (audio.any { it is Music.CommunityTrack }) {
                             SourceNote("社区音源可能有不同剪辑。")
                         }
@@ -225,24 +311,8 @@ internal fun MusicSources(t: Transport) {
                         if (parsedClip != null) {
                             SourceNote("YouTube 仅在线校时。")
                         } else {
-                            if (hasKeys) {
-                                Row(Modifier.fillMaxWidth().clickable { backing = false }, verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(!backing, onClick = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("仅 BGM / 已混音音频（不叠加）", fontSize = 13.sp)
-                                }
-                                Row(Modifier.fillMaxWidth().clickable(enabled = canCombine) { backing = true },
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(backing, onClick = null, enabled = canCombine)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("BGM + ${currentInstrument?.style?.label ?: "当前乐器"}（仅该乐器）", fontSize = 13.sp)
-                                }
-                                if (!stemCached) SourceNote("当前乐器分轨未缓存，仅 BGM 可用。")
-                                else if (!bgmCached) SourceNote("叠加仅支持本地文件或已缓存 BGM。")
-                            }
-                            SourceNote(if (backing) "请使用不含当前乐器声的独立 BGM。"
-                                else "自动对齐；正值延后。")
-                            Milliseconds(offset, { offset = it }, if (backing) "伴奏相对偏移" else "额外偏移")
+                            SourceNote("作为独立音源播放，不叠加分轨。自动对齐；正值延后。")
+                            Milliseconds(offset, { offset = it }, "额外偏移")
                         }
                         if (link != null) TextButton(t::removeLink) { Text("移除已保存的自选音源") }
                     }
@@ -252,7 +322,7 @@ internal fun MusicSources(t: Transport) {
     }, confirmButton = {
         if (tab != 0) TextButton({
             if (parsedClip != null) t.saveVideo(if (tab == 1) video else url)
-            else t.saveLink(url, backing, offset.toInt(), selected)
+            else t.saveLink(url, false, offset.toInt(), selected)
         }, enabled = parsedClip != null || tab == 2 && validAudio) { Text(if (parsedClip != null) "打开校时" else "保存并选用") }
         else TextButton(::close) { Text("关闭") }
     }, dismissButton = {

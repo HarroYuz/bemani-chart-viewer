@@ -269,15 +269,19 @@ internal suspend fun Music.openAudio(
                 RecentWave.clear()
                 // Combining user-supplied BGM with a stem must never initiate a remote
                 // stem download or fetch a remote backing for the sake of overlay.
-                val instrument = if (cue.backing) requireNotNull(cue.backingInstrument()) { "无当前乐器分轨" } else null
+                val instrument = if (cue.backing) requireNotNull(cue.backingKeys()) { "无选定乐器分轨" } else null
                 if (instrument != null) check(AudioFiles.keys?.available(instrument) == true) { "当前乐器分轨未缓存" }
                 val bytes = AudioImport.open(cue, owner, progress,
-                    localOnly || (cue.backing && !cue.url.startsWith("content://")))
+                    localOnly || ((cue.backing || cue.bandAccompaniment) && !cue.url.startsWith("content://")))
                 progress(100)
                 if (cue.backing) {
                     val wave = decodeCached(cue.url) { asWave(bytes) }
                     val stem = requireNotNull(instrument)
-                    val keys = asWave(AudioFiles.instrument(stem.id, stem.style, localOnly = true))
+                    val keys = when (stem) {
+                        is Music.Ensemble -> ensemble(stem.id, localOnly = true, focus = stem.focus)
+                        is Music.Instrument -> asWave(AudioFiles.instrument(stem.id, stem.style, localOnly = true))
+                        else -> error("无选定乐器分轨")
+                    }
                     ReadyAudio(WaveSource(overlay(keys, wave, cue.adjustmentMs)), cue.startMs)
                 } else if (savedStart != null) {
                     ReadyAudio(AudioBuffer(bytes), savedStart + cue.adjustmentMs)

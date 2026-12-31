@@ -3,7 +3,6 @@ package com.harroyuz.ddrchartviewer.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
-import com.harroyuz.bemanichartviewer.player.MusicButton
 import com.harroyuz.bemanichartviewer.player.MusicStatus
 import com.harroyuz.bemanichartviewer.player.VideoCalibrationDialog
 import com.harroyuz.bemanichartviewer.player.rememberTransport
@@ -104,7 +103,6 @@ import kotlin.math.*
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SharedPlayerStats(noteIndex, position, danceMeasureAt(timeline.beatAt(position), totalMeasures),
                     totalMeasures, modifier = Modifier.weight(1f))
-                if (!expanded) MusicButton(t)
                 SharedPlayerKey("|‹", "上一小节") {
                     val beat = timeline.beatAt(position)
                     val start = floor(beat / 4) * 4
@@ -115,7 +113,7 @@ import kotlin.math.*
                     t.seek(timeline.timeAt(((floor(timeline.beatAt(position) / 4) + 1) * 4).coerceIn(0.0, chart.endBeat)))
                 }
             }
-            if (!expanded) MusicStatus(t)
+            MusicStatus(t, onExitPreview = { setExpanded(false) })
             SharedPlayerTimeline(position, timeline.start, timeline.duration, timeline.bpmAt(position), t::seek)
             Spacer(Modifier.height(8.dp))
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {

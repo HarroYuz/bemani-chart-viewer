@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import com.harroyuz.bemanichartviewer.ui.LocalBcvVisualEffectsDisabled
 import androidx.compose.ui.unit.sp
+import com.harroyuz.bemanichartviewer.ui.fitLabel
 import com.harroyuz.ddrchartviewer.ui.AutoScrollingText
 import com.harroyuz.iidxchartviewer.ui.player.formatPlayerBpm
 import com.harroyuz.iidxchartviewer.ui.theme.*
@@ -71,29 +72,36 @@ internal fun ScreenAwakeWhilePlaying(playing: Boolean) {
     }
 }
 
+/** Shared by IIDX, DDR, GTDR and SDVX. Counts never wrap or lose digits. */
+@Composable
+internal fun PlayerHeaderStats(passed: Int, total: Int, measure: Int, measures: Int,
+                               laserSegments: Boolean = false, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
+        val title = if (maxWidth >= 300.dp) "谱面播放器  " else ""
+        val noteLabel = if (laserSegments) "NOTE*" else "NOTE"
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = Ink, fontWeight = FontWeight.Bold)) { append(title) }
+                withStyle(SpanStyle(color = Muted)) { append("$noteLabel ") }
+                withStyle(SpanStyle(color = NormalBlue, fontWeight = FontWeight.SemiBold)) { append("$passed/$total") }
+                withStyle(SpanStyle(color = Muted)) { append(" · MEASURE ") }
+                withStyle(SpanStyle(color = NormalBlue, fontWeight = FontWeight.SemiBold)) { append("$measure/$measures") }
+            },
+            modifier = Modifier.fitLabel().semantics {
+                contentDescription = "谱面播放器，音符 $passed/$total，小节 $measure/$measures" +
+                    if (laserSegments) "，旋钮按谱面段计数，非机台连击数" else ""
+            },
+            fontSize = 12.sp,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
 @Composable
 internal fun SharedPlayerStats(index: PlayerNoteIndex, position: Double, measure: Int, measures: Int,
                                laserSegments: Boolean = false, modifier: Modifier = Modifier) {
-    val passed = index.passedAt(position)
-    val noteLabel = if (laserSegments) "NOTE*" else "NOTE"
-    Column(modifier) {
-        Text("谱面播放器", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(color = Muted)) { append("$noteLabel ") }
-                withStyle(SpanStyle(color = NormalBlue)) { append("$passed/${index.total}") }
-                withStyle(SpanStyle(color = Muted)) { append(" · MEASURE ") }
-                withStyle(SpanStyle(color = NormalBlue)) { append("$measure/$measures") }
-            },
-            modifier = Modifier.semantics {
-                contentDescription =
-                    "音符 $passed/${index.total}，小节 $measure/$measures" +
-                        if (laserSegments) "，旋钮按谱面段计数，非机台连击数" else ""
-            },
-            fontSize = 10.sp,
-            lineHeight = 13.sp,
-        )
-    }
+    PlayerHeaderStats(index.passedAt(position), index.total, measure, measures, laserSegments, modifier)
 }
 
 private fun playerStamp(seconds: Double): String {

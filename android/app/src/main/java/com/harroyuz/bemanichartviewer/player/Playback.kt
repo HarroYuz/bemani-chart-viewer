@@ -98,12 +98,32 @@ internal class Transport(
     private fun custom(url: String, backing: Boolean, adjustment: Int): Music.Link =
         customAudioLink(url, backing, adjustment, choices)
     private val resolver = context.applicationContext.contentResolver
+    private val legacyBacking = songKey.startsWith("GTDR-") && links.getBoolean("backing-$songKey", false)
+    private val legacyLinkSelection = links.getString(songSelectionKey, null) == "link" && legacyBacking
+    var bandEnsemble by mutableStateOf(links.getBoolean("band-ensemble-$songKey",
+        links.getString(songSelectionKey, null) == "ensemble" ||
+            (links.getString(songSelectionKey, null) == null && choices.firstOrNull() is Music.Ensemble)))
+        private set
+    var bandAccompaniment by mutableStateOf(links.getBoolean("band-accompaniment-$songKey", legacyBacking))
+        private set
+    var bandUrl by mutableStateOf(links.getString("band-url-$songKey", null)
+        ?: links.getString("url-$songKey", null)?.takeIf { legacyBacking })
+        private set
+    var bandHistory by mutableStateOf(links.getStringSet("band-history-$songKey", emptySet()).orEmpty().toSet() + listOfNotNull(bandUrl))
+        private set
+    var bandOffset by mutableIntStateOf(links.getInt("band-adjust-$songKey",
+        if (legacyBacking) links.getInt("adjust-$songKey", 0) else 0))
+        private set
+    val bandCue get() = bandAudioCue(choices, bandEnsemble, bandUrl?.takeIf { bandAccompaniment }, bandOffset)
+    private val initialPreference get() =
+        if (legacyLinkSelection && !links.contains("band-ensemble-$songKey") && bandCue is Music.Link) "band-backing"
+        else links.getString(songSelectionKey, null)
     var recording by mutableStateOf(links.getString("video-$songKey", null)?.let(VideoLinks::parse))
         private set
     var link by mutableStateOf(links.getString("url-$songKey", null)?.let { value ->
         musicUrl(value) ?: value.takeIf { it.startsWith("content://") }
     }?.let {
-        custom(it, links.getBoolean("backing-$songKey", false), links.getInt("adjust-$songKey", 0))
+        custom(it, false, links.getInt("adjust-$songKey", 0))
     })
         private set
     var chartLink by mutableStateOf(chartScope?.let { scope ->
@@ -113,9 +133,20 @@ internal class Transport(
     })
         private set
     var music by mutableStateOf<Music?>(
-        initialAudio(choices, recording, link, chartLink, links.getString(selectionKey, null), chartScope != null, links.getString(songSelectionKey, null))
+        initialAudio(choices + listOfNotNull(bandCue as? Music.Link), recording, link, chartLink,
+            links.getString(selectionKey, null), chartScope != null, initialPreference)
     )
         private set
+    init {
+        if (legacyBacking && !links.contains("band-ensemble-$songKey")) links.edit {
+            putBoolean("band-ensemble-$songKey", bandEnsemble)
+            putBoolean("band-accompaniment-$songKey", bandAccompaniment)
+            putString("band-url-$songKey", bandUrl)
+            putInt("band-adjust-$songKey", bandOffset)
+            putStringSet("band-history-$songKey", bandHistory)
+            if (legacyLinkSelection) putString(songSelectionKey, "band-backing")
+        }
+    }
     private val attempted = mutableSetOf<Music>()
     private var manualChoice = false
     private var interacted = false
@@ -124,7 +155,7 @@ internal class Transport(
 
     /** Never initiate a remote request or move the playhead on entering a chart. */
     suspend fun enableCached() {
-        val preferred = music?.takeIf { it == chartLink || links.getString(selectionKey, null) == it.preferenceKey || links.getString(songSelectionKey, null) == it.preferenceKey }
+        val preferred = music?.takeIf { it == chartLink || links.getString(selectionKey, null) == it.preferenceKey || initialPreference == it.preferenceKey }
         val custom = link
         val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             cachedChoices(preferred, custom, listOfNotNull(chartLink) + choices, ::availableLocally)
@@ -216,7 +247,8 @@ internal class Transport(
     private fun dropLink(url: String, bindingKey: String = "url-$songKey") {
         AudioFiles.forget(url)
         if (url.startsWith("content://") && links.all.none { (key, value) ->
-                (key.startsWith("url-") || key.startsWith("chart-url-")) && key != bindingKey && value == url
+                ((key.startsWith("url-") || key.startsWith("chart-url-") || key.startsWith("band-url-")) &&
+                    key != bindingKey && value == url) || (key.startsWith("band-history-") && (value as? Set<*>)?.contains(url) == true)
             }) {
             runCatching { resolver.releasePersistableUriPermission(url.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
@@ -231,14 +263,44 @@ internal class Transport(
             document.toString()
         }
         link?.url?.takeIf { it != parsed }?.let(::dropLink)
-        link = custom(parsed, backing, adjustment)
+        link = custom(parsed, false, adjustment)
         links.edit {
             putString("url-$songKey", parsed)
-            putBoolean("backing-$songKey", backing)
+            putBoolean("backing-$songKey", false)
             putInt("adjust-$songKey", adjustment)
         }
         select(link)
     }
+    /** The source was explicitly confirmed as separate backing in the band dialog. */
+    fun saveBandMix(ensemble: Boolean, accompaniment: Boolean, url: String?, adjustment: Int, document: Uri?) {
+        val selected = if (document == null) url?.let(::musicUrl) else {
+            require(document.scheme == "content")
+            runCatching { resolver.takePersistableUriPermission(document, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            document.toString()
+        }
+        val nextUrl = if (accompaniment) selected ?: bandUrl else bandUrl
+        require(!accompaniment || nextUrl != null)
+        val next = bandAudioCue(choices, ensemble, nextUrl?.takeIf { accompaniment }, adjustment) ?: return
+        // Changing the selected accompaniment is not cache cleanup; preserve previously
+        // imported/cached candidates and their document permissions for later selection.
+        bandEnsemble = ensemble
+        bandAccompaniment = accompaniment
+        bandUrl = nextUrl
+        bandHistory = bandHistory + listOfNotNull(nextUrl)
+        bandOffset = adjustment.coerceIn(-10000, 10000)
+        links.edit {
+            putBoolean("band-ensemble-$songKey", ensemble)
+            putBoolean("band-accompaniment-$songKey", accompaniment)
+            putString("band-url-$songKey", nextUrl)
+            putStringSet("band-history-$songKey", bandHistory)
+            putInt("band-adjust-$songKey", bandOffset)
+        }
+        select(next)
+        // Raw mode selected here is local-only. A local document may need a first import,
+        // so the combination path enforces the cached stem internally instead.
+        if (next !is Music.Link && enabled) cached = listOf(next)
+    }
+
     /** The user chooses a local audio/recording they know corresponds to this difficulty.
      * Keep it separate from the existing whole-song links and never imply verification. */
     fun saveChartLink(document: Uri) {
@@ -268,7 +330,7 @@ internal class Transport(
     }
 
     fun removeLink() {
-        if (music is Music.Link && (music as Music.Link).chartScope == null)
+        if (music is Music.Link && (music as Music.Link).chartScope == null && !(music as Music.Link).bandAccompaniment)
             select(if (chartScope != null) chartLink else choices.firstOrNull() ?: recording, prepare = false)
         link?.url?.let(::dropLink)
         link = null

@@ -29,10 +29,14 @@ internal sealed interface Music {
         val band: String? = null, val instrument: Style? = null, val adjustmentMs: Int = 0,
         val focus: Style? = null, // A full ensemble may feature the current instrument; not a single stem.
         val chartScope: String? = null, // User-confirmed local audio for this particular style/difficulty.
+        val bandAccompaniment: Boolean = false,
+        val ensembleBacking: Boolean = false,
     ) : Music {
         override val label get() = when {
             chartScope != null -> "本谱面自选"
-            backing -> "BGM + ${instrument?.label ?: "当前乐器"}"
+            backing && ensembleBacking -> "三轨 + 伴奏"
+            backing -> "${instrument?.label ?: "当前乐器"} + 伴奏"
+            bandAccompaniment -> "仅伴奏"
             else -> "自选音乐"
         }
     }
@@ -92,7 +96,7 @@ internal val Music.preferenceKey get() = when (this) {
     is Music.Ensemble -> "ensemble"
     is Music.Instrument -> "instrument"
     is Music.Excerpt -> "excerpt"
-    is Music.Link -> if (chartScope != null) "chart-local" else "link"
+    is Music.Link -> if (chartScope != null) "chart-local" else if (bandAccompaniment) "band-backing" else "link"
 }
 
 internal val Music.badge get() = when (this) {
