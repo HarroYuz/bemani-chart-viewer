@@ -104,9 +104,43 @@ private fun DrawScope.slamArrow(start: Offset, end: Offset, direction: Int, size
     drawPath(arrow, Color.White, style = Stroke(1.dp.toPx()))
 }
 
+/** SDVX maps distance to beats (M-Mod). GTDR maps distance to chart seconds
+ * regardless of BPM. At the old maximum BPM the two projections have identical
+ * pixel speed: H * .85 * (S / BPM) / 6 * BPM / 60 = H * .85 * S / 360.
+ * This preserves the local speed preference, not an asserted arcade multiplier. */
+internal class HighwayProjection(
+    private val score: Sequence,
+    style: Style,
+    private val position: Double,
+    calibrationHeightPx: Float,
+    speedSetting: Int,
+    maxBpm: Double,
+) {
+    private val beatBased = style == Style.VOLTEX
+    val currentBeat = score.clock.beatAt(position)
+    val pixelsPerUnit = (calibrationHeightPx * .85 *
+        if (beatBased) speedSetting / maxBpm / 6 else speedSetting / 360.0).coerceAtLeast(.001)
+
+    fun distancePx(atBeat: Double): Double = if (beatBased) (atBeat - currentBeat) * pixelsPerUnit
+        else (score.clock.timeAt(atBeat) - position) * pixelsPerUnit
+
+    fun maxVisibleBeat(viewportHeightPx: Float): Double = if (beatBased) currentBeat + viewportHeightPx / pixelsPerUnit
+        else score.clock.beatAt(position + viewportHeightPx / pixelsPerUnit)
+
+    /** Positive drag on down-scrolling field advances the chart; reverse in up-scroll. */
+    fun positionAfterDrag(dragPx: Float, upward: Boolean): Double {
+        val units = (if (upward) -dragPx else dragPx) / pixelsPerUnit
+        return if (beatBased) score.clock.timeAt((currentBeat + units).coerceIn(0.0, score.end))
+        else (position + units).coerceIn(0.0, score.duration)
+    }
+}
+
+internal fun gtdrPreviewVisibleMs(speedSetting: Int): Int =
+    (1000 * .88 * 360 / (.85 * speedSetting.coerceAtLeast(1))).toInt()
+
 @Composable
 internal fun Highway(score: Sequence, style: Style, positionProvider: () -> Double, options: ViewOptions,
-                     speed: Double, upward: Boolean, modifier: Modifier, calibrationHeightPx: Float? = null) {
+                     maxBpm: Double, upward: Boolean, modifier: Modifier, calibrationHeightPx: Float? = null) {
     val volt = style == Style.VOLTEX
     val drum = style == Style.DRUM
     val strings = !volt && !drum
@@ -124,15 +158,16 @@ internal fun Highway(score: Sequence, style: Style, positionProvider: () -> Doub
     val background = remember { Brush.verticalGradient(listOf(Color(0xFF0B0E1B), Color(0xFF1E2339))) }
     Canvas(modifier) {
         val position = positionProvider()
-        val beat = score.clock.beatAt(position)
+        val projection = HighwayProjection(score, style, position,
+            calibrationHeightPx ?: size.height, options.speed, maxBpm)
+        val beat = projection.currentBeat
         val rail = if (upward) size.height * .12f else size.height * .88f
-        val scale = ((calibrationHeightPx ?: size.height) * .85f * speed / 6).toFloat().coerceAtLeast(.001f)
         val direction = if (upward) 1 else -1
-        val maxBeat = beat + size.height / scale
+        val maxBeat = projection.maxVisibleBeat(size.height)
         val width = min(size.width * (if (volt) .56f else if (strings) .78f else .92f), 520.dp.toPx())
         val laneWidth = width / names.size
         val left = (size.width - width) * .5f
-        fun y(at: Double) = rail + direction * (at - beat).toFloat() * scale
+        fun y(at: Double) = rail + direction * projection.distancePx(at).toFloat()
         fun lane(i: Int) = if (options.mirror) names.lastIndex - i else i
         fun x(i: Int) = left + (lane(i) + .5f) * laneWidth
         fun color(i: Int): Color = when {

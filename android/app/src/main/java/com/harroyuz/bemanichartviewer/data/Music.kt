@@ -32,7 +32,7 @@ internal sealed interface Music {
     ) : Music {
         override val label get() = when {
             chartScope != null -> "本谱面自选"
-            backing -> "伴奏 + Key 音"
+            backing -> "BGM + ${instrument?.label ?: "当前乐器"}"
             else -> "自选音乐"
         }
     }

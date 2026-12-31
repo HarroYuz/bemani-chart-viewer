@@ -208,7 +208,8 @@ class AudioCacheTest {
             mapOf("url-GTDR-2105" to url, "backing-GTDR-2105" to true))
         assertFalse(MusicFilter.MIX.matches(false, false, "2105", local))
         assertTrue(MusicFilter.AVAILABLE.matches(false, false, "2105", local))
-        assertFalse(MusicFilter.CACHED.matches(false, false, "2105", local))
+        assertTrue(MusicFilter.CACHED.matches(false, false, "2105", local))
+        assertEquals("仅BGM", local.local["2105"])
     }
 
     @Test fun chartFileListingDoesNotIncludeScoresCatalogsOrOtherGames() {

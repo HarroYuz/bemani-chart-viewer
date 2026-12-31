@@ -4,7 +4,17 @@ import com.harroyuz.bemanichartviewer.data.AudioFiles
 import com.harroyuz.bemanichartviewer.data.Music
 import com.harroyuz.bemanichartviewer.data.preferenceKey
 
-/** Check every required stem. A cached backing URL alone cannot play a combined GTDR track. */
+/** One current-instrument cue, never an all-three ensemble beneath a user-selected BGM. */
+internal fun customAudioLink(url: String, backing: Boolean, adjustment: Int, choices: List<Music>): Music.Link {
+    val keys = choices.filterIsInstance<Music.Instrument>().firstOrNull()
+    return Music.Link(url, backing && keys != null, keys?.startMs ?: 0, keys?.id,
+        keys?.style, adjustment.coerceIn(-10000, 10000))
+}
+
+internal fun Music.Link.backingInstrument(): Music.Instrument? =
+    if (backing && band != null && instrument != null) Music.Instrument(band, instrument, startMs) else null
+
+/** Check the current instrument only. A cached BGM alone cannot play the combination. */
 internal fun cachedMusic(
     cue: Music,
     hasAudio: (Music) -> Boolean,
@@ -12,10 +22,7 @@ internal fun cachedMusic(
 ): Boolean = when (cue) {
     is Music.Video -> false
     is Music.Ensemble, is Music.Instrument -> hasKeys(cue)
-    is Music.Link -> hasAudio(cue) && (!cue.backing || cue.band?.let { id ->
-        hasKeys(if (cue.instrument != null) Music.Instrument(id, cue.instrument, cue.startMs)
-            else Music.Ensemble(id, cue.startMs, cue.focus))
-    } == true)
+    is Music.Link -> hasAudio(cue) && (!cue.backing || cue.backingInstrument()?.let(hasKeys) == true)
     else -> hasAudio(cue)
 }
 
@@ -47,11 +54,8 @@ internal fun initialAudio(
 internal fun cachedChoices(
     preferred: Music?, custom: Music.Link?, choices: List<Music>, available: (Music) -> Boolean,
 ): List<Music> {
-    // A partially cleared ensemble can still use the selected instrument together with a local BGM.
-    val fallback = custom?.takeIf { it.backing && it.instrument == null }?.let { backing ->
-        choices.filterIsInstance<Music.Instrument>().firstOrNull { it.id == backing.band }
-            ?.let { backing.copy(instrument = it.style, focus = null) }
-    }
+    // A missing current stem must not silence an otherwise cached user-selected BGM.
+    val fallback = custom?.takeIf { it.backing }?.copy(backing = false)
     return (listOfNotNull(preferred, custom, fallback) + choices)
         .distinct().filter { it !is Music.Video && available(it) }
         .sortedBy {

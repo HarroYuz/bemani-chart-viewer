@@ -32,7 +32,6 @@ import com.harroyuz.ddrchartviewer.ui.PlayerNumber
 import com.harroyuz.ddrchartviewer.ui.PlayerNumberControl
 import com.harroyuz.ddrchartviewer.ui.PlayerRotaryOverlay
 import com.harroyuz.iidxchartviewer.ui.theme.*
-import java.util.Locale
 import kotlin.math.roundToInt
 
 internal data class ViewOptions(
@@ -91,7 +90,6 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
     val music = transport.music != null || transport.chartScope != null
     val maxBpm = remember(score) { score.clock.bpms.maxOf { it.value } }
     val noteIndex = remember(score) { score.playerNoteIndex() }
-    val speed = options.speed / maxBpm
     val upward = (mode == Style.GUITAR || mode == Style.BASS) xor options.reverse
     if (transport.showVideoCalibration) {
         VideoCalibrationDialog(transport) { position, seek, modifier ->
@@ -99,12 +97,12 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
                 val px = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
                 val current by rememberUpdatedState(position)
                 val onSeek by rememberUpdatedState(seek)
-                Highway(score, mode, { position }, options, speed, upward,
-                    Modifier.fillMaxSize().pointerInput(upward, speed, px) {
+                Highway(score, mode, { position }, options, maxBpm, upward,
+                    Modifier.fillMaxSize().pointerInput(score, mode, upward, options.speed, maxBpm, px) {
                         detectVerticalDragGestures { change, drag ->
                             change.consume()
-                            val delta = (if (upward) -drag else drag) / (px * .85) * 6 / speed
-                            onSeek(score.clock.timeAt((score.clock.beatAt(current) + delta).coerceIn(0.0, score.end)))
+                            onSeek(HighwayProjection(score, mode, current, px, options.speed, maxBpm)
+                                .positionAfterDrag(drag, upward))
                         }
                     }, calibrationHeightPx = px)
             }
@@ -145,18 +143,17 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
                 val calibrated = available * (options.fieldHeight / 1000f)
                 val field = minOf(calibrated, maxHeight * previewFieldFraction(expanded)).coerceAtLeast(1.dp)
                 val calibrationPx = with(density) { calibrated.toPx().coerceAtLeast(1f) }
-                Highway(score, mode, { transport.position }, options, speed, upward,
+                Highway(score, mode, { transport.position }, options, maxBpm, upward,
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().height(field).clip(MaterialTheme.shapes.small)
-                        .pointerInput(upward, speed, calibrationPx) {
+                        .pointerInput(score, mode, upward, options.speed, maxBpm, calibrationPx) {
                             detectVerticalDragGestures { change, drag ->
                                 change.consume()
-                                val delta = (if (upward) -drag else drag) / (calibrationPx * .85) * 6 / speed
-                                val target = score.clock.beatAt(transport.position) + delta
-                                transport.seek(score.clock.timeAt(target.coerceIn(0.0, score.end)))
+                                transport.seek(HighwayProjection(score, mode, transport.position, calibrationPx, options.speed, maxBpm)
+                                    .positionAfterDrag(drag, upward))
                             }
                         }, calibrationHeightPx = calibrationPx)
                 val summary = buildList {
-                    add(if (mode == Style.VOLTEX) "M-Mod ${options.speed}" else "Hi-Speed %.2f×".format(Locale.ROOT, speed))
+                    add(if (mode == Style.VOLTEX) "M-Mod ${options.speed}" else "预览约 ${gtdrPreviewVisibleMs(options.speed)} ms")
                     add("高度 ${options.fieldHeight}")
                     if (options.mirror) add(if (mode == Style.GUITAR || mode == Style.BASS) "左手" else "镜像")
                     if (options.reverse) add("反向")
@@ -167,7 +164,7 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
                     maximumPanelHeight = (maxHeight - minOf(calibrated, maxHeight * (if (expanded) .46f else 1f)) - 4.dp).coerceAtLeast(1.dp),
                     modifier = Modifier.align(Alignment.BottomCenter)
                         .alpha(if (rotaryKind == null) 1f else 0f)) {
-                    Options(mode, music, options, speed,
+                    Options(mode, music, options,
                         sources = { setExpanded(false); transport.sourceDialog() }, change = ::update,
                         onRotaryStart = { kind, point ->
                             rotaryKind = kind; rotaryCenter = point; rotaryPointer = point
@@ -188,7 +185,7 @@ internal fun HighwayPlayer(score: Sequence, sheet: Sheet, id: String, title: Str
         if (rotaryKind != null) {
             val label = when (rotaryKind) {
                 PlayerNumber.HEIGHT -> "谱面区域高度 ${options.fieldHeight}"
-                else -> if (mode == Style.VOLTEX) "M-Mod ${options.speed}" else "Hi-Speed %.2f×".format(Locale.ROOT, speed)
+                else -> if (mode == Style.VOLTEX) "M-Mod ${options.speed}" else "预览约 ${gtdrPreviewVisibleMs(options.speed)} ms"
             }
             PlayerRotaryOverlay(rotaryCenter - rootPosition, rotaryPointer - rootPosition, label)
         }
@@ -225,7 +222,7 @@ private fun secondaryName(style: Style) = when (style) {
 }
 
 @Composable
-private fun Options(style: Style, music: Boolean, o: ViewOptions, speed: Double, sources: () -> Unit,
+private fun Options(style: Style, music: Boolean, o: ViewOptions, sources: () -> Unit,
                     change: (ViewOptions) -> Unit, onRotaryStart: (PlayerNumber, Offset) -> Unit,
                     onRotaryMove: (Offset) -> Unit, onRotaryEnd: () -> Unit) {
     Text("试听静音预览 · 长按流速或高度数值，旋转调节", color = Muted, fontSize = 10.sp, lineHeight = 14.sp,
@@ -233,9 +230,9 @@ private fun Options(style: Style, music: Boolean, o: ViewOptions, speed: Double,
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(if (style == Style.VOLTEX) "M-Mod" else "滚动速度", fontSize = 11.sp, color = Muted)
-            if (style != Style.VOLTEX) Text("Hi-Speed %.2f×".format(Locale.ROOT, speed), color = NormalBlue, fontSize = 10.sp)
+            if (style != Style.VOLTEX) Text("等时间滚动 · 预览约 ${gtdrPreviewVisibleMs(o.speed)} ms", color = NormalBlue, fontSize = 10.sp)
         }
-        PlayerNumberControl("滚动速度（100～1600 BPM）", o.speed.toString(), false,
+        PlayerNumberControl(if (style == Style.VOLTEX) "滚动速度（100～1600 BPM）" else "本地预览速度（100～1600）", o.speed.toString(), false,
             onValue = { it.toIntOrNull()?.takeIf { v -> v in 100..1600 }?.let { v -> change(o.copy(speed = v)); true } ?: false },
             onDecrease = { change(o.copy(speed = (o.speed - 1).coerceAtLeast(100))) },
             onIncrease = { change(o.copy(speed = (o.speed + 1).coerceAtMost(1600))) },

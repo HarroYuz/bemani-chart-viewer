@@ -88,15 +88,15 @@ class BandFocusTest {
         }
     }
 
-    @Test fun separateBackingKeepsEnsembleFocusAndSingleStemOfflineFallback() {
+    @Test fun separateBackingDoesNotOverlayTheEnsemble() {
         val drums = Music.Instrument("9999", Style.DRUM, 725)
         val ensemble = Music.Ensemble("9999", 725, focus = Style.DRUM)
-        val backing = Music.Link("https://example.invalid/bgm", true, 725, "9999", focus = Style.DRUM)
-        assertTrue(cachedMusic(backing, { true }, { it == ensemble }))
-        assertFalse(cachedMusic(backing, { true }, { it == drums }))
-        val fallback = cachedChoices(backing, backing, listOf(ensemble, drums)) {
+        val backing = Music.Link("content://fixture/bgm", true, 725, "9999", instrument = Style.DRUM)
+        assertFalse(cachedMusic(backing, { true }, { it == ensemble }))
+        assertTrue(cachedMusic(backing, { true }, { it == drums }))
+        val available = cachedChoices(backing, backing, listOf(ensemble, drums)) {
             cachedMusic(it, { true }, { key -> key == drums })
         }
-        assertEquals(listOf(backing.copy(instrument = Style.DRUM, focus = null), drums), fallback)
+        assertEquals(backing, available.first())
     }
 }

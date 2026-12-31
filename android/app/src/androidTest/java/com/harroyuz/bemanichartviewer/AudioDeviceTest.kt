@@ -249,7 +249,7 @@ class AudioDeviceTest {
         Unit
     }
 
-    @Test fun encryptedBackingAndThreeOpusPartsShareOneClock() = runBlocking {
+    @Test fun encryptedBackingAndCurrentOpusPartShareOneClock() = runBlocking {
         val root = File(context.cacheDir, "audio-instrumentation").apply { mkdirs() }
         val isolated = object : ContextWrapper(context) {
             override fun getFilesDir() = root
@@ -262,13 +262,19 @@ class AudioDeviceTest {
         val owner = "GTDR-$id"
         try {
             val keys = instrument()
-            for (part in Game.GTDR.modes) assertTrue(AudioFiles.keys!!.put(id, part, keys))
+            assertTrue(AudioFiles.keys!!.put(id, Style.DRUM, keys))
+            assertFalse(AudioFiles.keys!!.available(Music.Instrument(id, Style.BASS, 725)))
             val raw = backing()
             assertTrue(AudioFiles.bgm.put(url, owner, raw))
             val prefs = isolated.getSharedPreferences("audio-cache", 0)
             val restored = BgmCache(File(root, "bgm-cache-v1"), { AudioKey(prefs).value })
             assertArrayEquals(raw, restored.get(url))
-            val cue = Music.Link(url, true, 725, id, adjustmentMs = 500)
+            val cue = Music.Link(url, true, 725, id, instrument = Style.DRUM, adjustmentMs = 500)
+            // A neighboring part cannot substitute for a missing current instrument.
+            val missingPart = runCatching {
+                cue.copy(instrument = Style.BASS).openAudio(owner, null, { intArrayOf() }, localOnly = true) {}
+            }
+            assertTrue(missingPart.isFailure)
             val options = listOf(cue, Music.Ensemble(id, 725), Music.Instrument(id, Style.DRUM, 725))
             val transport = Transport(isolated, 0.0, 120.0, options, 4.2, owner)
             transport.enableCached()

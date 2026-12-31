@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.harroyuz.bemanichartviewer.data.AudioFiles
 import com.harroyuz.bemanichartviewer.data.Music
 import com.harroyuz.bemanichartviewer.data.badge
 import com.harroyuz.ddrchartviewer.ui.AutoScrollingText
@@ -73,6 +74,8 @@ internal fun MusicStatus(t: Transport, delay: Int = t.trim) {
         }
         val detail = when {
             cue is Music.Video -> "YouTube · 校时"
+            t.failed && cue is Music.Link && cue.backing &&
+                cue.backingInstrument()?.let { AudioFiles.keys?.available(it) } != true -> "当前乐器分轨未缓存 · 可选仅 BGM"
             t.failed -> "音源不可用"
             !t.enabled -> source
             !t.ready -> when (t.percent) {
@@ -82,7 +85,9 @@ internal fun MusicStatus(t: Transport, delay: Int = t.trim) {
             }
             cue is Music.Excerpt -> "试听 ${cue.lengthMs / 1000} 秒"
             cue is Music.Ensemble || cue is Music.Instrument -> "$source · 无伴奏"
-            cue is Music.Link && cue.backing -> "伴奏 + Key 音"
+            cue is Music.Link && cue.backing -> cue.label
+            cue is Music.Link && t.link?.backing == true && cue.url == t.link?.url &&
+                cue.chartScope == null -> "仅 BGM · 当前乐器分轨不可用"
             cue is Music.Link && cue.chartScope != null -> "本谱面自选"
             else -> "${cue.badge} · ${if (t.confident) "已对齐" else "微调"}"
         }

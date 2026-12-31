@@ -95,13 +95,8 @@ internal class Transport(
             }
         }
     }
-    private fun custom(url: String, backing: Boolean, adjustment: Int): Music.Link {
-        val keys = choices.filterIsInstance<Music.Instrument>().firstOrNull()
-        val ensemble = choices.filterIsInstance<Music.Ensemble>().firstOrNull { it.id == keys?.id }
-        return Music.Link(url, backing && keys != null, keys?.startMs ?: 0, keys?.id,
-            if (ensemble == null) keys?.style else null, adjustment.coerceIn(-10000, 10000),
-            focus = ensemble?.focus)
-    }
+    private fun custom(url: String, backing: Boolean, adjustment: Int): Music.Link =
+        customAudioLink(url, backing, adjustment, choices)
     private val resolver = context.applicationContext.contentResolver
     var recording by mutableStateOf(links.getString("video-$songKey", null)?.let(VideoLinks::parse))
         private set

@@ -34,7 +34,8 @@ internal data class MusicAvailability(
                 val id = key.removePrefix(prefix)
                 val backing = links["backing-$game-$id"] == true
                 custom[id] = !backing
-                if (audioId(value) in files && (!backing || style?.code in parts[id].orEmpty())) local[id] = "自选"
+                if (audioId(value) in files) local[id] =
+                    if (backing && style?.code !in parts[id].orEmpty()) "仅BGM" else "自选"
             }
             if (game == Game.GTDR) for ((id, codes) in parts) {
                 if (style?.code in codes) local[id] = if (ensemble(id)) "合奏" else "分轨"

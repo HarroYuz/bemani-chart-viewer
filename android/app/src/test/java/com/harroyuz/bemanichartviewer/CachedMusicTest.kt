@@ -4,13 +4,15 @@ import com.harroyuz.bemanichartviewer.data.Music
 import com.harroyuz.bemanichartviewer.data.Style
 import com.harroyuz.bemanichartviewer.player.cachedChoices
 import com.harroyuz.bemanichartviewer.player.cachedMusic
+import com.harroyuz.bemanichartviewer.player.customAudioLink
+import com.harroyuz.bemanichartviewer.player.backingInstrument
 import org.junit.Assert.*
 import org.junit.Test
 
 class CachedMusicTest {
     private val ensemble = Music.Ensemble("0305", 500)
     private val drums = Music.Instrument("0305", Style.DRUM, 500)
-    private val backing = Music.Link("https://example.invalid/bgm", true, 500, "0305")
+    private val backing = Music.Link("content://fixture/bgm", true, 500, "0305", Style.DRUM)
     private val preview = Music.Excerpt("small", 84000, 10000)
     private val video = Music.Video("example0001", "MAS")
     private val recording = Music.Recording(1, 90)
@@ -30,18 +32,37 @@ class CachedMusicTest {
         assertEquals(listOf(preview, recording), cachedChoices(preview, null, listOf(recording)) { true })
     }
 
-    @Test fun aBackingNeedsTheCorrespondingKeysAndNeverDownloadsMissingParts() {
+    @Test fun aBackingNeedsOnlyTheCorrespondingInstrumentAndFallsBackToBgm() {
         assertFalse(cachedMusic(backing, { true }, { false }))
         assertFalse(cachedMusic(backing, { false }, { true }))
-        assertTrue(cachedMusic(backing, { true }, { it == ensemble }))
+        assertFalse(cachedMusic(backing, { true }, { it == ensemble }))
+        assertTrue(cachedMusic(backing, { true }, { it == drums }))
         val options = listOf(ensemble, drums)
-        val partial = cachedChoices(backing, backing, options) { cue ->
+        assertEquals(backing, cachedChoices(backing, backing, options) { cue ->
             cachedMusic(cue, { true }, { it == drums })
-        }
-        assertEquals(listOf(backing.copy(instrument = Style.DRUM), drums), partial)
-        assertEquals(backing, cachedChoices(null, backing, options) { true }.first())
-        assertTrue(cachedChoices(null, backing, listOf(drums.copy(id = "0306"))) { cue ->
-            cachedMusic(cue, { true }, { it == drums })
+        }.first())
+        assertEquals(backing.copy(backing = false), cachedChoices(backing, backing, options) { cue ->
+            cachedMusic(cue, { true }, { false })
+        }.single())
+        assertTrue(cachedChoices(backing, backing, options) { cue ->
+            cachedMusic(cue, { false }, { false })
         }.isEmpty())
+    }
+
+    @Test fun songPreferenceUsesCurrentStyleEvenWhenThreePartsExist() {
+        for (style in listOf(Style.DRUM, Style.GUITAR, Style.BASS)) {
+            val stem = drums.copy(style = style)
+            val cue = customAudioLink(backing.url, true, -350, listOf(ensemble, stem))
+            assertEquals(stem, cue.backingInstrument())
+            assertEquals(-350, cue.adjustmentMs)
+            assertTrue(cachedMusic(cue, { true }, { it == stem }))
+            assertFalse(cachedMusic(cue, { true }, { it == ensemble }))
+            val alone = customAudioLink(backing.url, false, -350, listOf(ensemble, stem))
+            assertNull(alone.backingInstrument())
+            assertTrue(cachedMusic(alone, { true }, { false }))
+        }
+        val noCurrentStem = customAudioLink(backing.url, true, 750, listOf(ensemble))
+        assertFalse(noCurrentStem.backing)
+        assertEquals(750, noCurrentStem.adjustmentMs)
     }
 }
