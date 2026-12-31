@@ -6,6 +6,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerSettingsTest {
+    @Test fun explicitMainBpmOnlyAppliesToVariableTempoAndPreservesVisibility() {
+        val chart = ChartData("Synthetic", "", PlayMode.SP, emptyList(),
+            listOf(TimingEvent(0.0, 150.0), TimingEvent(4.0, 300.0)),
+            emptyList(), emptyList(), 0.0, 8.0, mainBpm = 150.0)
+        val settings = PlayerSettings(realSpeed = 600, constant = true, constantMs = 500)
+        assertEquals(150.0, chart.speedReferenceBpm, 0.0)
+        assertEquals(150.0, chart.mainBpmForSpeed!!, 0.0)
+        assertEquals(300.0, chart.copy(mainBpm = null).speedReferenceBpm, 0.0)
+        assertEquals(300.0, chart.copy(mainBpm = Double.NaN).speedReferenceBpm, 0.0)
+        assertEquals(300.0, chart.copy(mainBpm = Double.POSITIVE_INFINITY).speedReferenceBpm, 0.0)
+        assertEquals(300.0, chart.copy(mainBpm = 0.0).speedReferenceBpm, 0.0)
+        assertEquals(2f * playerPixelsPerBeat(settings, 300.0, 600f),
+            playerPixelsPerBeat(settings, chart.speedReferenceBpm, 600f), .001f)
+        val fixed = chart.copy(bpms = listOf(TimingEvent(0.0, 300.0), TimingEvent(4.0, 300.0)))
+        assertNull(fixed.mainBpmForSpeed)
+        assertEquals(300.0, fixed.speedReferenceBpm, 0.0)
+        // A change at chart end produces no moving beat interval and must not change fixed tempo.
+        val endOnly = fixed.copy(bpms = listOf(TimingEvent(0.0, 300.0), TimingEvent(8.0, 600.0)))
+        assertEquals(300.0, endOnly.speedReferenceBpm, 0.0)
+        assertEquals(0f, constantAlpha(.6, settings.constantMs), 0f)
+        assertEquals(1f, constantAlpha(.3, settings.constantMs), 0f)
+    }
+
     @Test fun completeConfigurationSurvivesSerialization() {
         val settings = PlayerSettings(3.27f, SpeedMode.HI_SPEED, 421, 650, true, 730, true, true, true)
         assertEquals(settings, PlayerSettingsCodec.decode(PlayerSettingsCodec.encode(settings), null))

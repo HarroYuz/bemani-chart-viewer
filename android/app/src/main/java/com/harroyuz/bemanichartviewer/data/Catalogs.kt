@@ -31,7 +31,7 @@ internal object Catalogs {
                 Sheet(if (ref.slot < 5) Style.SP else Style.DP, ref.slot.toString(),
                     danceLabels[ref.difficulty.ordinal], ((ref.constant ?: ref.level.toDouble()) * 100).roundToInt(),
                     ref.level.toString() + suffix, audio = music != null, mixed = music.isMix,
-                    info = ref.difficulty.shortName)
+                    info = ref.difficulty.shortName, mainBpm = ref.mainBpm)
             }
             Track(song.id, song.title, artist?.artist.orEmpty(),
                 danceVersions.getOrElse(song.version) { "DDR ${song.version}" }, song.version,

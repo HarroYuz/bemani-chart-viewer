@@ -9,6 +9,7 @@ class Timeline(
     private val segments: List<Segment>
     private val arrivals = mutableMapOf<Double, Double>()
     val duration: Double
+    internal val activeBpms: Set<Double>
     val start: Double = minOf(0.0, -offset)
 
     init {
@@ -32,6 +33,7 @@ class Timeline(
             beat = next
         }
         segments = built
+        activeBpms = built.filter { it.endBeat > it.beat }.map { it.bpm }.toSet()
         duration = maxOf(time + 2, 1.0)
     }
 

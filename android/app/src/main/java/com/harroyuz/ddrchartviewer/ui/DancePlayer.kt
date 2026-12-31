@@ -156,6 +156,7 @@ import kotlin.math.*
                             })
                         }
                     }, onRotaryEnd = ::finishRotary,
+                    referenceBpm = chart.speedReferenceBpm, thirdPartyMainBpm = chart.mainBpmForSpeed != null,
                     maximumPanelHeight = (maxHeight - minOf(calibrated, maxHeight * (if (expanded) .46f else 1f)) - 4.dp).coerceAtLeast(1.dp),
                     modifier = Modifier.align(Alignment.BottomCenter).alpha(if (rotaryKind == null) 1f else 0f))
             }
@@ -179,13 +180,13 @@ import kotlin.math.*
     val timeline = chart.timeline
     val times = remember(chart) { chart.notes.associateWith { timeline.timeAt(it.beat) to timeline.timeAt(it.endBeat) } }
     val reverse = settings.reverse
-    val chartMaxBpm = remember(chart) { chart.bpms.maxOf { it.value } }
+    val referenceBpm = remember(chart) { chart.speedReferenceBpm }
     // Use the leading edge of the arrow as the instant it becomes visible.
     fun pixelsPerBeat(width: Float, height: Float, density: Float): Float {
         val arrowRadius = playerLaneLayout(width, density, chart.mode).laneWidth * .375f
         val calibrated = calibrationHeightPx ?: height
         val margin = minOf(44f * density, calibrated / 3f)
-        return playerPixelsPerBeat(settings, chartMaxBpm, calibrated - margin + arrowRadius)
+        return playerPixelsPerBeat(settings, referenceBpm, calibrated - margin + arrowRadius)
     }
     Canvas(modifier.pointerInput(settings, calibrationHeightPx) { detectVerticalDragGestures { change, drag ->
         val pixels = pixelsPerBeat(size.width.toFloat(), size.height.toFloat(), density)

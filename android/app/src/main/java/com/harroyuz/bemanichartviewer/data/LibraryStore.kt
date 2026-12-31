@@ -106,7 +106,7 @@ internal class LibraryStore(context: Context) {
             else -> error("Textage 使用独立索引")
         }
         fun decode(data: String): ScoreData = when (game) {
-            Game.DDR -> Dance(IceCreamParser.chart(data, sheet.code.toInt()))
+            Game.DDR -> Dance(IceCreamParser.chart(data, sheet.code.toInt()).copy(mainBpm = sheet.mainBpm))
             Game.GTDR -> Dtx.parse(data, sheet.style)
             else -> Voltex.parse(data)
         }

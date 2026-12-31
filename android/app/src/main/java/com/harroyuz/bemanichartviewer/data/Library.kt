@@ -32,6 +32,7 @@ internal data class Sheet(
     val peak: String = "",
     val info: String = "",
     val radar: List<Int> = emptyList(),
+    val mainBpm: Double? = null, // Optional DDR difficulty-slot metadata.
 )
 
 internal fun normalize(text: String) = Normalizer.normalize(text, Normalizer.Form.NFKC)

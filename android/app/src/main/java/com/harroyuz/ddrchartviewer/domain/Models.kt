@@ -9,7 +9,7 @@ enum class Difficulty(val shortName: String) {
     }
 }
 
-data class ChartRef(val songId: String, val slot: Int, val level: Int, val constant: Double?) {
+data class ChartRef(val songId: String, val slot: Int, val level: Int, val constant: Double?, val mainBpm: Double? = null) {
     val key get() = "$songId/$slot"
     val mode get() = if (slot <= 4) PlayMode.SP else PlayMode.DP
     val difficulty get() = Difficulty.fromSlot(slot)
@@ -34,7 +34,12 @@ data class Note(val beat: Double, val lane: Int, val kind: NoteKind, val endBeat
 data class ChartData(
     val title: String, val artist: String, val mode: PlayMode, val notes: List<Note>,
     val bpms: List<TimingEvent>, val stops: List<TimingEvent>, val delays: List<TimingEvent>,
-    val offset: Double, val endBeat: Double,
+    val offset: Double, val endBeat: Double, val mainBpm: Double? = null,
 ) {
     val timeline by lazy { Timeline(bpms, stops, delays, offset, endBeat) }
+    /** Explicit third-party metadata is relevant only if the chart actually changes tempo. */
+    internal val mainBpmForSpeed: Double?
+        get() = mainBpm?.takeIf { it.isFinite() && it > 0 && timeline.activeBpms.size > 1 }
+    internal val speedReferenceBpm: Double
+        get() = timeline.activeBpms.singleOrNull() ?: mainBpmForSpeed ?: bpms.maxOf { it.value }
 }

@@ -27,6 +27,8 @@ object IceCreamParser {
             val o = rows.getJSONObject(index); val id = o.getString("song_id")
             require(id.matches(Regex("[A-Za-z0-9]+"))) { "曲目 ID 无效" }
             val ratings = o.getJSONArray("ratings"); val tiers = o.optJSONArray("tiers")
+            // Optional source metadata: the nine entries use the same SP/DP slot order as ratings.
+            val mainBpms = o.optJSONArray("main_BPMs")?.takeIf { it.length() == 9 }
             require(ratings.length() == 9) { "3icecream 谱面槽位格式变更" }
             val charts = (0..8).mapNotNull { slot ->
                 val level = ratings.getInt(slot)
@@ -34,7 +36,8 @@ object IceCreamParser {
                     require(level in 1..20)
                     val tier = tiers?.optDouble(slot, Double.NaN) ?: Double.NaN
                     // 1 is the source's insufficient-data sentinel, not level + 1.
-                    ChartRef(id, slot, level, tier.takeIf { it.isFinite() && it >= 0 && it < 1 }?.plus(level))
+                    val mainBpm = mainBpms?.optDouble(slot, Double.NaN)?.takeIf { it.isFinite() && it > 0 }
+                    ChartRef(id, slot, level, tier.takeIf { it.isFinite() && it >= 0 && it < 1 }?.plus(level), mainBpm)
                 }
             }
             Song(id, text(o.getString("song_name")), listOf("romanized_name", "searchable_name", "alternate_name").joinToString(" ") { text(o.optString(it)) }, o.optInt("version_num"), o.optInt("deleted") == 1, charts)

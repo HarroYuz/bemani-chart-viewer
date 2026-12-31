@@ -29,9 +29,9 @@ data class PlayerSettings(
 // Measured DDR WORLD field travel time in seconds is approximately 370 / scroll BPM.
 internal const val DDR_TRAVEL_FACTOR = 370.0
 
-internal fun playerPixelsPerBeat(settings: PlayerSettings, chartMaxBpm: Double, travelDistance: Float): Float {
+internal fun playerPixelsPerBeat(settings: PlayerSettings, referenceBpm: Double, travelDistance: Float): Float {
     val multiplier = if (settings.speedMode == SpeedMode.REAL_SPEED) {
-        (floor(settings.realSpeed * 100.0 / chartMaxBpm) / 100.0).coerceIn(.25, 8.0)
+        (floor(settings.realSpeed * 100.0 / referenceBpm) / 100.0).coerceIn(.25, 8.0)
     } else settings.speed.toDouble()
     return (travelDistance.coerceAtLeast(1f) * multiplier * 60.0 / DDR_TRAVEL_FACTOR).toFloat()
 }

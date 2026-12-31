@@ -18,6 +18,16 @@ class ParserTest {
         assertEquals(Difficulty.BASIC, song.charts[5].difficulty)
         assertEquals(123L, catalog.sourceUpdatedAt)
     }
+    @Test fun optionalMainBpmKeepsEachDifficultySlotAndLegacyFallback() {
+        val explicit = source.replace("\"tiers\":", "\"main_BPMs\":[0,150,160,-1,null,175,\"bad\",200,0],\"tiers\":")
+        val refs = IceCreamParser.catalog(explicit, 0).songs.single().charts
+        assertEquals(listOf(null, 150.0, 160.0, null, null, 175.0, null, 200.0, null), refs.map { it.mainBpm })
+        assertTrue(IceCreamParser.catalog(source, 0).songs.single().charts.all { it.mainBpm == null })
+        val malformed = source.replace("\"tiers\":", "\"main_BPMs\":[150],\"tiers\":")
+        assertTrue(IceCreamParser.catalog(malformed, 0).songs.single().charts.all { it.mainBpm == null })
+        val sheets = com.harroyuz.bemanichartviewer.data.Catalogs.dance(explicit, emptyList()).single().sheets
+        assertEquals(refs.map { it.mainBpm }, sheets.map { it.mainBpm })
+    }
     @Test fun assignmentHandlesEscapesAndNestedBrackets() {
         assertEquals("""[{"text":"quote\" } ]", "nested":[1]}]""", IceCreamParser.assignment("""let data = [{"text":"quote\" } ]", "nested":[1]}]; throw 'not executed';""", "data"))
     }

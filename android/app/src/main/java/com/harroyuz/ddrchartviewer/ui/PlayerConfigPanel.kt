@@ -37,6 +37,7 @@ internal fun PlayerConfigPanel(
     settings: PlayerSettings, mode: PlayMode, expanded: Boolean, onExpanded: (Boolean) -> Unit,
     onChange: (PlayerSettings) -> Unit, onRotaryStart: (PlayerNumber, Offset) -> Unit,
     onRotaryMove: (Offset) -> Unit, onRotaryEnd: () -> Unit, maximumPanelHeight: Dp, modifier: Modifier = Modifier,
+    referenceBpm: Double, thirdPartyMainBpm: Boolean,
 ) {
     val useRealSpeed = settings.speedMode == SpeedMode.REAL_SPEED
     SharedPlayerConfig(settings.summary(mode), expanded, onExpanded, maximumPanelHeight, modifier) {
@@ -57,6 +58,10 @@ internal fun PlayerConfigPanel(
                         onIncrease = { onChange(if (useRealSpeed) settings.copy(realSpeed = settings.realSpeed + 1) else settings.copy(speed = settings.speed + .01f)) },
                         onRotaryStart = { onRotaryStart(PlayerNumber.SPEED, it) }, onRotaryMove = onRotaryMove, onRotaryEnd = onRotaryEnd,
                     )
+                }
+                if (useRealSpeed && thirdPartyMainBpm) {
+                    Text("参考主 BPM：${referenceBpm.toString().removeSuffix(".0")}（3icecream）",
+                        color = Muted, fontSize = 10.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AutoScrollingText("谱面区域高度", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
